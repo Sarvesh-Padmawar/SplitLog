@@ -15,6 +15,7 @@ import GroupsPage from "./features/groups/pages/GroupsPage";
 import GroupDetailsPage from "./features/groups/pages/GroupDetailsPage";
 import SettingsPage from "./pages/Settings/SettingsPage";
 import ToastContainer from "./components/Toast";
+import UIPreview from "./shared/components/ui/UIPreview"; // TEMP: remove after primitives review
 import { ProtectedRoute } from "./modules/auth/routes/ProtectedRoute";
 import { PublicRoute } from "./modules/auth/routes/PublicRoute";
 import { AuthProvider } from "./modules/auth/context/AuthProvider";
@@ -23,7 +24,7 @@ import { SocketProvider } from "./services/socket/SocketProvider";
 
 
 function AppRoutes() {
-  const { user, initialized } = useAuth();
+  const { initialized } = useAuth();
 
   // Show a full-screen spinner while the initial auth check is resolving
   if (!initialized) {
@@ -39,6 +40,9 @@ function AppRoutes() {
       <ToastContainer />
 
       <Routes>
+        {/* TEMP: remove after primitives review */}
+        <Route path="/ui-preview" element={<UIPreview />} />
+
         {/* AUTH — redirect to dashboard if already logged in */}
         <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
         <Route path="/signup" element={<PublicRoute><Signup /></PublicRoute>} />

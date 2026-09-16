@@ -1,6 +1,7 @@
 import { createContext, useEffect, useState, useMemo, useCallback } from "react";
 import { authApi } from "../api/auth.api";
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
@@ -18,7 +19,7 @@ export function AuthProvider({ children }) {
         // Since backend responds with { id, name, username, email, isProfileComplete, provider }
         // we set it as the user object.
         if (isMounted) setUser(data);
-      } catch (error) {
+      } catch {
         if (isMounted) setUser(null);
       } finally {
         if (isMounted) {
