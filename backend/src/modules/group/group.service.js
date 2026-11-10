@@ -3,9 +3,16 @@ import Group from "../../models/Group.model.js";
 import User from "../../models/User.model.js";
 import Expense from "../../models/Expense.model.js";
 import Notification from "../../models/Notification.model.js";
+import Settlement from "../../models/Settlement.model.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { socketManager } from "../../socket/socketManager.js";
-
+import { incrementDashboardVersions } from "../../utils/dashboardVersion.js";
+import { getCache, setCache } from "../../utils/cache.js";
+import {
+  incrementGroupBalanceVersion,
+  logGroupBalanceInvalidation,
+} from "../../utils/groupBalanceVersion.js";
+import { allocateSettlementsFIFO } from "../../utils/balanceUtils.js";
 
 export const createGroup = async (userId, groupData) => {
   const { name, description } = groupData;
@@ -23,7 +30,6 @@ export const createGroup = async (userId, groupData) => {
   return group;
 };
 
-
 export const getMyGroups = async (userId) => {
   const groups = await Group.find({
     isActive: true,
@@ -34,7 +40,6 @@ export const getMyGroups = async (userId) => {
 
   return groups;
 };
-
 
 export const getGroupDetails = async (userId, groupId) => {
   const group = await Group.findOne({
@@ -47,29 +52,36 @@ export const getGroupDetails = async (userId, groupId) => {
   }
 
   const isMember = group.members.some(
-    (member) => member._id.toString() === userId.toString()
+    (member) => member._id.toString() === userId.toString(),
   );
 
   if (!isMember) {
-    throw new ApiError(403, "Access denied. You are not a member of this group");
+    throw new ApiError(
+      403,
+      "Access denied. You are not a member of this group",
+    );
   }
 
   return group;
 };
 
 export const updateGroup = async (userId, groupId, updateData) => {
-  const group = await Group.findOne({ _id: groupId, isActive: true });
+  let group = await Group.findOne({ _id: groupId, isActive: true });
 
   if (!group) {
     throw new ApiError(404, "Group not found or has been deleted");
   }
 
   if (group.createdBy.toString() !== userId.toString()) {
-    throw new ApiError(403, "Access denied. Only the group creator can update details");
+    throw new ApiError(
+      403,
+      "Access denied. Only the group creator can update details",
+    );
   }
 
   if (updateData.name !== undefined) group.name = updateData.name;
-  if (updateData.description !== undefined) group.description = updateData.description;
+  if (updateData.description !== undefined)
+    group.description = updateData.description;
 
   await group.save();
 
@@ -85,11 +97,14 @@ export const updateGroup = async (userId, groupId, updateData) => {
           sender: userId,
           type: "group_updated",
           message: `The group "${group.name}" was updated by ${updaterName}.`,
-        })
+        }),
       );
     await Promise.all(notificationPromises);
   } catch (notifErr) {
-    console.error("Failed to send group update notifications:", notifErr.message);
+    console.error(
+      "Failed to send group update notifications:",
+      notifErr.message,
+    );
   }
 
   // Emit real-time socket events
@@ -97,7 +112,6 @@ export const updateGroup = async (userId, groupId, updateData) => {
 
   return group;
 };
-
 
 export const deleteGroup = async (userId, groupId) => {
   const group = await Group.findOne({ _id: groupId, isActive: true });
@@ -107,7 +121,10 @@ export const deleteGroup = async (userId, groupId) => {
   }
 
   if (group.createdBy.toString() !== userId.toString()) {
-    throw new ApiError(403, "Access denied. Only the group creator can delete the group");
+    throw new ApiError(
+      403,
+      "Access denied. Only the group creator can delete the group",
+    );
   }
 
   group.isActive = false;
@@ -116,33 +133,66 @@ export const deleteGroup = async (userId, groupId) => {
   return group;
 };
 
-
-export const addMember = async (creatorId, groupId, targetUserId) => {
-  const group = await Group.findOne({ _id: groupId, isActive: true });
+export const addMember = async (creatorId, groupId, targetUsername) => {
+  let group = await Group.findOne({ _id: groupId, isActive: true });
 
   if (!group) {
     throw new ApiError(404, "Group not found or has been deleted");
   }
 
   if (group.createdBy.toString() !== creatorId.toString()) {
-    throw new ApiError(403, "Access denied. Only the group creator can add members");
+    throw new ApiError(
+      403,
+      "Access denied. Only the group creator can add members",
+    );
   }
 
-  const userExists = await User.findById(targetUserId);
-  if (!userExists) {
-    throw new ApiError(404, "User to add not found");
+  const targetUser = await User.findOne({ username: targetUsername }).select("_id");
+  if (!targetUser) {
+    throw new ApiError(404, "User with that username was not found");
   }
+  const targetUserId = targetUser._id;
 
   const alreadyMember = group.members.some(
-    (memberId) => memberId.toString() === targetUserId.toString()
+    (memberId) => memberId.toString() === targetUserId.toString(),
   );
 
   if (alreadyMember) {
     throw new ApiError(400, "User is already a member of this group");
   }
 
-  group.members.push(targetUserId);
-  await group.save();
+  const addResult = await Group.updateOne(
+    {
+      _id: groupId,
+      isActive: true,
+      members: { $ne: targetUserId },
+    },
+    {
+      $addToSet: { members: targetUserId },
+      $inc: { balanceVersion: 1 },
+    },
+  );
+
+  if (addResult.modifiedCount !== 1) {
+    const latestGroup = await Group.findOne({ _id: groupId, isActive: true });
+    if (!latestGroup) {
+      throw new ApiError(404, "Group not found or has been deleted");
+    }
+    if (
+      latestGroup.members.some(
+        (id) => id.toString() === targetUserId.toString(),
+      )
+    ) {
+      throw new ApiError(400, "User is already a member of this group");
+    }
+    throw new ApiError(409, "Group changed while adding the member");
+  }
+
+  group = await Group.findById(groupId);
+  if (!group) {
+    throw new ApiError(404, "Group not found or has been deleted");
+  }
+  logGroupBalanceInvalidation(groupId, group.balanceVersion);
 
   // Dispatch notification for group added
   try {
@@ -172,16 +222,18 @@ export const addMember = async (creatorId, groupId, targetUserId) => {
   return group;
 };
 
-
 export const removeMember = async (creatorId, groupId, targetUserId) => {
-  const group = await Group.findOne({ _id: groupId, isActive: true });
+  let group = await Group.findOne({ _id: groupId, isActive: true });
 
   if (!group) {
     throw new ApiError(404, "Group not found or has been deleted");
   }
 
   if (group.createdBy.toString() !== creatorId.toString()) {
-    throw new ApiError(403, "Access denied. Only the group creator can remove members");
+    throw new ApiError(
+      403,
+      "Access denied. Only the group creator can remove members",
+    );
   }
 
   if (targetUserId.toString() === creatorId.toString()) {
@@ -189,17 +241,38 @@ export const removeMember = async (creatorId, groupId, targetUserId) => {
   }
 
   const isMember = group.members.some(
-    (memberId) => memberId.toString() === targetUserId.toString()
+    (memberId) => memberId.toString() === targetUserId.toString(),
   );
 
   if (!isMember) {
     throw new ApiError(400, "User is not a member of this group");
   }
 
-  group.members = group.members.filter(
-    (memberId) => memberId.toString() !== targetUserId.toString()
+  const removeResult = await Group.updateOne(
+    {
+      _id: groupId,
+      isActive: true,
+      members: targetUserId,
+    },
+    {
+      $pull: { members: targetUserId },
+      $inc: { balanceVersion: 1 },
+    },
   );
-  await group.save();
+
+  if (removeResult.modifiedCount !== 1) {
+    const latestGroup = await Group.findOne({ _id: groupId, isActive: true });
+    if (!latestGroup) {
+      throw new ApiError(404, "Group not found or has been deleted");
+    }
+    throw new ApiError(400, "User is not a member of this group");
+  }
+
+  group = await Group.findById(groupId);
+  if (!group) {
+    throw new ApiError(404, "Group not found or has been deleted");
+  }
+  logGroupBalanceInvalidation(groupId, group.balanceVersion);
 
   // Dispatch notification for group removed
   try {
@@ -211,14 +284,19 @@ export const removeMember = async (creatorId, groupId, targetUserId) => {
       message: `${creator?.name || "Someone"} removed you from the group "${group.name}".`,
     });
   } catch (notifErr) {
-    console.error("Failed to send group removed notification:", notifErr.message);
+    console.error(
+      "Failed to send group removed notification:",
+      notifErr.message,
+    );
   }
 
   await group.populate("members", "name username email avatar");
 
   // Emit real-time socket events
   // 1. Notify the removed user directly that they were removed
-  socketManager.sendToUser(targetUserId.toString(), "group_removed", { groupId: group._id });
+  socketManager.sendToUser(targetUserId.toString(), "group_removed", {
+    groupId: group._id,
+  });
 
   // 2. Notify the remaining members in the room that the group was updated
   socketManager.sendToRoom(`group:${group._id}`, "group_updated", group);
@@ -236,79 +314,167 @@ export const removeMember = async (creatorId, groupId, targetUserId) => {
 export const createGroupExpense = async (paidById, groupId, expenseData) => {
   const { totalAmount, description, category, splits } = expenseData;
 
-  // 1. Verify group exists
-  const group = await Group.findOne({ _id: groupId, isActive: true });
-  if (!group) {
-    throw new ApiError(404, "Group not found or has been deleted");
+  if (!totalAmount || totalAmount <= 0) {
+    throw new ApiError(400, "Invalid total amount");
   }
 
-  // 2. Verify requester belongs to group
-  const requesterInGroup = group.members.some(
-    (memberId) => memberId.toString() === paidById.toString()
-  );
-  if (!requesterInGroup) {
-    throw new ApiError(403, "Access denied. You are not a member of this group");
+  if (!Array.isArray(splits) || splits.length === 0) {
+    throw new ApiError(400, "At least one split is required");
   }
 
-  // 3. Verify all split users belong to group
-  for (const split of splits) {
-    const splitUserInGroup = group.members.some(
-      (memberId) => memberId.toString() === split.user.toString()
-    );
-    if (!splitUserInGroup) {
-      throw new ApiError(400, `User ${split.user} is not a member of this group`);
-    }
+  let expense;
+  let finalSplits = [];
+  let participants = new Set();
+  let groupBalanceVersion;
+
+  const session = await mongoose.startSession();
+
+  try {
+    await session.withTransaction(async () => {
+      // 1. Verify group exists inside the transaction.
+      const group = await Group.findOne({
+        _id: groupId,
+        isActive: true,
+      }).session(session);
+
+      if (!group) {
+        throw new ApiError(404, "Group not found or has been deleted");
+      }
+
+      // 2. Verify requester belongs to the group.
+      const requesterInGroup = group.members.some(
+        (memberId) => memberId.toString() === paidById.toString(),
+      );
+
+      if (!requesterInGroup) {
+        throw new ApiError(
+          403,
+          "Access denied. You are not a member of this group",
+        );
+      }
+
+      // 3. Verify all split users belong to the group.
+      for (const split of splits) {
+        const splitUserInGroup = group.members.some(
+          (memberId) => memberId.toString() === split.user.toString(),
+        );
+
+        if (!splitUserInGroup) {
+          throw new ApiError(
+            400,
+            `User ${split.user} is not a member of this group`,
+          );
+        }
+      }
+
+      // 4. Validate split amounts.
+      const seenUsers = new Set();
+
+      for (const split of splits) {
+        if (
+          !split.user ||
+          !Number.isFinite(Number(split.amount)) ||
+          Number(split.amount) <= 0
+        ) {
+          throw new ApiError(400, "Invalid split data");
+        }
+
+        const userId = split.user.toString();
+
+        if (seenUsers.has(userId)) {
+          throw new ApiError(400, "Duplicate user in splits");
+        }
+
+        seenUsers.add(userId);
+      }
+
+      const splitSum = splits.reduce(
+        (sum, split) => sum + Number(split.amount),
+        0,
+      );
+
+      if (Math.abs(splitSum - totalAmount) > 0.01) {
+        throw new ApiError(
+          400,
+          `Sum of splits (₹${splitSum}) must equal total amount (₹${totalAmount})`,
+        );
+      }
+
+      // 5. Construct splits with correct status.
+      finalSplits = splits.map((split) => ({
+        user: split.user,
+        amount: split.amount,
+        status:
+          split.user.toString() === paidById.toString()
+            ? "accepted"
+            : "pending",
+      }));
+
+      participants = new Set([
+        paidById.toString(),
+        ...finalSplits.map((split) => split.user.toString()),
+      ]);
+
+      // 6. Create expense.
+      const [createdExpense] = await Expense.create(
+        [
+          {
+            paidBy: paidById,
+            totalAmount,
+            splits: finalSplits,
+            description,
+            category: category || "other",
+            group: groupId,
+          },
+        ],
+        { session },
+      );
+
+      // 7. Invalidate dashboard caches atomically.
+      // 7. Invalidate dashboard and group balance caches atomically.
+      await incrementDashboardVersions([...participants], session);
+
+      groupBalanceVersion = await incrementGroupBalanceVersion(
+        groupId,
+        session,
+      );
+
+      expense = createdExpense;
+    });
+  } finally {
+    await session.endSession();
   }
 
-  // 4. Verify sum of splits equals totalAmount
-  const splitSum = splits.reduce((sum, split) => sum + Number(split.amount), 0);
-  if (Math.abs(splitSum - totalAmount) > 0.01) {
-    throw new ApiError(400, `Sum of splits (₹${splitSum}) must equal total amount (₹${totalAmount})`);
-  }
+  logGroupBalanceInvalidation(groupId, groupBalanceVersion);
 
-  // 5. Construct splits array with correct status
-  const finalSplits = splits.map((split) => {
-    const isPayer = split.user.toString() === paidById.toString();
-    return {
-      user: split.user,
-      amount: split.amount,
-      status: isPayer ? "accepted" : "pending",
-    };
-  });
-
-  // 6. Save expense with group reference
-  const expense = await Expense.create({
-    paidBy: paidById,
-    totalAmount,
-    splits: finalSplits,
-    description,
-    category: category || "other",
-    group: groupId,
-  });
-
-  // 7. Dispatch notifications for split members
+  // 8. Send notifications after successful commit.
   try {
     const sender = await User.findById(paidById).select("name");
     const senderName = sender?.name || "Someone";
 
     const notificationPromises = finalSplits
-      .filter((s) => s.user.toString() !== paidById.toString())
-      .map((s) =>
+      .filter((split) => split.user.toString() !== paidById.toString())
+      .map((split) =>
         Notification.create({
-          recipient: s.user,
+          recipient: split.user,
           sender: paidById,
           expense: expense._id,
           type: "split_request_pending",
-          message: `${senderName} split ₹${s.amount} with you${description ? ` for "${description}"` : ""}`,
-        })
+          message: `${senderName} split ₹${split.amount} with you${
+            description ? ` for "${description}"` : ""
+          }`,
+        }),
       );
 
     await Promise.all(notificationPromises);
   } catch (notifErr) {
-    console.error("Failed to send group expense notifications:", notifErr.message);
+    console.error(
+      "Failed to send group expense notifications:",
+      notifErr.message,
+    );
   }
 
-  // Emit real-time socket events to all group members via the room
+  // 9. Emit socket event after commit.
   socketManager.sendToRoom(`group:${groupId}`, "expense_created", expense);
 
   return expense;
@@ -325,14 +491,20 @@ export const getGroupExpenses = async (userId, groupId) => {
   }
 
   const requesterInGroup = group.members.some(
-    (memberId) => memberId.toString() === userId.toString()
+    (memberId) => memberId.toString() === userId.toString(),
   );
   if (!requesterInGroup) {
-    throw new ApiError(403, "Access denied. You are not a member of this group");
+    throw new ApiError(
+      403,
+      "Access denied. You are not a member of this group",
+    );
   }
 
   // 2. Return populated group expenses
-  const expenses = await Expense.find({ group: groupId, isActive: { $ne: false } })
+  const expenses = await Expense.find({
+    group: groupId,
+    isActive: { $ne: false },
+  })
     .sort({ date: -1, createdAt: -1 })
     .populate("paidBy", "name username email avatar")
     .populate("splits.user", "name username email avatar");
@@ -340,16 +512,17 @@ export const getGroupExpenses = async (userId, groupId) => {
   // Map to plain objects and inject currentUserShare and currentUserRole
   const expensesWithPerspective = expenses.map((expense) => {
     const expObj = expense.toObject();
-    
+
     // Find the split corresponding to the current user
     const mySplit = expObj.splits.find(
-      (s) => (s.user._id || s.user).toString() === userId.toString()
+      (s) => (s.user._id || s.user).toString() === userId.toString(),
     );
-    
+
     const currentUserShare = mySplit ? mySplit.amount : 0;
-    
+
     // Determine the user's role (payer vs. participant)
-    const isPayer = (expObj.paidBy._id || expObj.paidBy).toString() === userId.toString();
+    const isPayer =
+      (expObj.paidBy._id || expObj.paidBy).toString() === userId.toString();
     const currentUserRole = isPayer ? "payer" : "participant";
 
     return {
@@ -374,7 +547,7 @@ export const calculateGroupBalances = async (userId, groupId) => {
   // 2. Fetch group details populated with members
   const group = await Group.findOne({ _id: groupId, isActive: true }).populate(
     "members",
-    "name username email avatar"
+    "name username email avatar",
   );
   if (!group) {
     throw new ApiError(404, "Group not found or has been deleted");
@@ -382,14 +555,42 @@ export const calculateGroupBalances = async (userId, groupId) => {
 
   // 3. Verify requesting user belongs to group
   const requesterInGroup = group.members.some(
-    (member) => member._id.toString() === userId.toString()
+    (member) => member._id.toString() === userId.toString(),
   );
   if (!requesterInGroup) {
-    throw new ApiError(403, "Access denied. You are not a member of this group");
+    throw new ApiError(
+      403,
+      "Access denied. You are not a member of this group",
+    );
   }
 
+  // 4. Check Redis cache for group balances
+  const balanceVersion = group.balanceVersion ?? 0;
+  const cacheKey = `group:balances:${groupId}:v${balanceVersion}`;
+
+  const cachedBalances = await getCache(cacheKey);
+
+  if (cachedBalances) {
+    // A concurrent commit can invalidate the version read before the cache lookup.
+    const latestGroup = await Group.findById(groupId).select("balanceVersion");
+    if ((latestGroup?.balanceVersion ?? 0) !== balanceVersion) {
+      return calculateGroupBalances(userId, groupId);
+    }
+    console.info(
+      `[Group Balance Cache] HIT group:${groupId} v${balanceVersion}`,
+    );
+    return cachedBalances;
+  }
+
+  console.info(
+    `[Group Balance Cache] MISS group:${groupId} v${balanceVersion}`,
+  );
+
   // 4. Fetch all group expenses (non-deleted ones)
-  const expenses = await Expense.find({ group: groupId, isActive: { $ne: false } });
+  const expenses = await Expense.find({
+    group: groupId,
+    isActive: { $ne: false },
+  });
 
   // 5. Calculate total expenses and net balances
   let totalExpenses = 0;
@@ -401,37 +602,95 @@ export const calculateGroupBalances = async (userId, groupId) => {
   }
 
   for (const expense of expenses) {
-    totalExpenses += expense.totalAmount;
-
     const payerId = expense.paidBy.toString();
-    // Credit the payer
-    if (balances[payerId] !== undefined) {
-      balances[payerId] += expense.totalAmount;
-    }
 
-    // Debit the split participants
     for (const split of expense.splits) {
+      // Only approved splits should affect group balances
+      if (split.status !== "accepted") {
+        continue;
+      }
+
       const participantId = split.user.toString();
+      const splitAmount = split.amount;
+
+      // Count only approved portions in total expenses
+      totalExpenses += splitAmount;
+
+      // Credit the payer for this approved share
+      if (balances[payerId] !== undefined) {
+        balances[payerId] += splitAmount;
+      }
+
+      // Debit the participant for this approved share
       if (balances[participantId] !== undefined) {
-        balances[participantId] -= split.amount;
+        balances[participantId] -= splitAmount;
       }
     }
   }
 
   // Fetch and incorporate all accepted group-scoped settlements to adjust balances
-  const { default: Settlement } = await import("../../models/Settlement.model.js");
-  const groupSettlements = await Settlement.find({ group: groupId, status: "accepted" });
+
+  // Fetch accepted settlements that affect this group.
+  const { default: Settlement } =
+    await import("../../models/Settlement.model.js");
+
+  const groupExpenseIds = expenses.map((expense) => expense._id);
+
+  const groupSettlements = await Settlement.find({
+    status: "accepted",
+    $or: [
+      // Group-page settlements, including legacy records.
+      { group: groupId },
+
+      // Friend-page settlements allocated to expenses in this group.
+      { "allocations.expense": { $in: groupExpenseIds } },
+    ],
+  });
 
   for (const settlement of groupSettlements) {
     const fromId = settlement.from.toString();
     const toId = settlement.to.toString();
 
-    if (balances[fromId] !== undefined) {
-      balances[fromId] += settlement.amount;
+    // Ignore settlements that do not involve members of this group.
+    if (balances[fromId] === undefined || balances[toId] === undefined) {
+      continue;
     }
-    if (balances[toId] !== undefined) {
-      balances[toId] -= settlement.amount;
+
+    let applicableAmount = 0;
+
+    if (
+      Array.isArray(settlement.allocations) &&
+      settlement.allocations.length > 0
+    ) {
+      // New settlements: count only allocations belonging to this group.
+      const groupExpenseIdSet = new Set(
+        groupExpenseIds.map((id) => id.toString()),
+      );
+
+      for (const allocation of settlement.allocations) {
+        const expenseId = allocation.expense?._id
+          ? allocation.expense._id.toString()
+          : allocation.expense?.toString();
+
+        if (groupExpenseIdSet.has(expenseId)) {
+          applicableAmount += Number(allocation.amount) || 0;
+        }
+      }
+    } else if (
+      settlement.group &&
+      settlement.group.toString() === groupId.toString()
+    ) {
+      // Legacy group settlements: preserve existing behavior.
+      applicableAmount = Number(settlement.amount) || 0;
     }
+
+    applicableAmount = Math.round(applicableAmount * 100) / 100;
+
+    if (applicableAmount <= 0) continue;
+
+    // from = debtor, to = creditor.
+    balances[fromId] += applicableAmount;
+    balances[toId] -= applicableAmount;
   }
 
   // 6. Split users into creditors and debtors
@@ -507,11 +766,26 @@ export const calculateGroupBalances = async (userId, groupId) => {
     }
   }
 
-  return {
+  const result = {
     totalExpenses: Math.round(totalExpenses * 100) / 100,
     memberBalances,
     settlements,
   };
+
+  // Avoid returning or caching a calculation based on a version changed mid-flight.
+  const latestGroup = await Group.findById(groupId).select("balanceVersion");
+  if ((latestGroup?.balanceVersion ?? 0) !== balanceVersion) {
+    return calculateGroupBalances(userId, groupId);
+  }
+
+  await setCache(cacheKey, result, 300); // Cache for 5 minutes
+  const latestGroupAfterCache =
+    await Group.findById(groupId).select("balanceVersion");
+  if ((latestGroupAfterCache?.balanceVersion ?? 0) !== balanceVersion) {
+    return calculateGroupBalances(userId, groupId);
+  }
+
+  return result;
 };
 
 export const leaveGroup = async (userId, groupId) => {
@@ -522,38 +796,62 @@ export const leaveGroup = async (userId, groupId) => {
   }
 
   // 2. Check membership
-  const isMember = group.members.some((m) => m.toString() === userId.toString());
+  const isMember = group.members.some(
+    (m) => m.toString() === userId.toString(),
+  );
   if (!isMember) {
-    throw new ApiError(403, "Access denied. You are not a member of this group");
+    throw new ApiError(
+      403,
+      "Access denied. You are not a member of this group",
+    );
   }
 
   // 3. Creator check: Option A - block entirely
   if (group.createdBy.toString() === userId.toString()) {
-    throw new ApiError(400, "As the group creator, you cannot leave the group. You must delete or archive it instead.");
+    throw new ApiError(
+      400,
+      "As the group creator, you cannot leave the group. You must delete or archive it instead.",
+    );
   }
 
   // 4. Calculate user balance in this group
   const balancesSummary = await calculateGroupBalances(userId, groupId);
   const memberBalanceObj = balancesSummary.memberBalances.find(
-    (mb) => mb.user._id.toString() === userId.toString()
+    (mb) => mb.user._id.toString() === userId.toString(),
   );
 
   const balance = memberBalanceObj ? memberBalanceObj.balance : 0;
   if (balance !== 0) {
     const direction = balance > 0 ? "are owed" : "owe";
     const absVal = Math.abs(balance).toFixed(2);
-    throw new ApiError(400, `You cannot leave the group because you have an outstanding balance. You ${direction} ₹${absVal}.`);
+    throw new ApiError(
+      400,
+      `You cannot leave the group because you have an outstanding balance. You ${direction} ₹${absVal}.`,
+    );
   }
 
   const session = await mongoose.startSession();
+  let groupBalanceVersion;
   try {
     await session.withTransaction(async () => {
       // 5. Remove user from group's members array
-      group.members = group.members.filter((m) => m.toString() !== userId.toString());
-      await group.save({ session });
+      const removeResult = await Group.updateOne(
+        { _id: groupId, isActive: true, members: userId },
+        { $pull: { members: userId } },
+        { session },
+      );
+      if (removeResult.modifiedCount !== 1) {
+        throw new ApiError(409, "Group membership changed. Please try again.");
+      }
+      groupBalanceVersion = await incrementGroupBalanceVersion(
+        groupId,
+        session,
+      );
 
       // 6. Create Notification
-      const leaver = await User.findById(userId).select("name").session(session);
+      const leaver = await User.findById(userId)
+        .select("name")
+        .session(session);
       const creator = group.createdBy;
 
       const notification = new Notification({
@@ -565,12 +863,25 @@ export const leaveGroup = async (userId, groupId) => {
       await notification.save({ session });
     });
 
+    logGroupBalanceInvalidation(groupId, groupBalanceVersion);
+
+    const updatedGroup = await Group.findById(groupId).populate(
+      "members",
+      "name username email avatar",
+    );
+
     // 7. Socket.IO emissions outside transaction
     // Notify the leaver that they left the group
-    socketManager.sendToUser(userId.toString(), "group_removed", { groupId: group._id });
+    socketManager.sendToUser(userId.toString(), "group_removed", {
+      groupId: group._id,
+    });
 
     // Notify remaining group members that the group was updated
-    socketManager.sendToRoom(`group:${group._id}`, "group_updated", group);
+    socketManager.sendToRoom(
+      `group:${group._id}`,
+      "group_updated",
+      updatedGroup,
+    );
 
     // Remove the leaver's active sockets from the group room
     socketManager.leaveRoom(userId.toString(), `group:${group._id}`);
@@ -581,60 +892,235 @@ export const leaveGroup = async (userId, groupId) => {
   }
 };
 
-export const settleUpGroup = async (fromUserId, groupId, { toUserId, amount }) => {
-  if (!toUserId || !amount || amount <= 0) {
+export const settleUpGroup = async (
+
+
+
+  fromUserId,
+  groupId,
+  { toUserId, amount },
+) => {
+  const requestedAmount = Number(amount);
+
+  if (!toUserId || !Number.isFinite(requestedAmount) || requestedAmount <= 0) {
     throw new ApiError(400, "Invalid settlement data");
   }
 
-  // 1. Fetch group
+  // 1. Fetch group and validate membership.
   const group = await Group.findOne({ _id: groupId, isActive: true });
+
   if (!group) {
     throw new ApiError(404, "Group not found or has been deleted");
   }
 
-  // 2. Check membership
-  const fromMember = group.members.some((m) => m.toString() === fromUserId.toString());
-  const toMember = group.members.some((m) => m.toString() === toUserId.toString());
+  const fromMember = group.members.some(
+    (member) => member.toString() === fromUserId.toString(),
+  );
+
+  const toMember = group.members.some(
+    (member) => member.toString() === toUserId.toString(),
+  );
+
   if (!fromMember || !toMember) {
-    throw new ApiError(403, "Access denied. Both users must be members of the group");
+    throw new ApiError(
+      403,
+      "Access denied. Both users must be members of the group",
+    );
   }
 
-  // 3. Recalculate group recommendations to verify debt
+  // 2. Verify the current group recommendation.
   const balancesSummary = await calculateGroupBalances(fromUserId, groupId);
 
-  // Find outstanding recommendation from fromUserId to toUserId
   const recommendation = balancesSummary.settlements.find(
-    (s) => s.from._id.toString() === fromUserId.toString() && s.to._id.toString() === toUserId.toString()
+    (settlement) =>
+      settlement.from._id.toString() === fromUserId.toString() &&
+      settlement.to._id.toString() === toUserId.toString(),
   );
 
   if (!recommendation) {
-    throw new ApiError(400, "You do not owe this user according to current group balances");
+    throw new ApiError(
+      400,
+      "You do not owe this user according to current group balances",
+    );
   }
 
-  // Float-drift-safe validation: allow partial settlements, but block overpayment
-  const outstandingAmount = recommendation.amount;
-  if (amount > outstandingAmount + 0.01) {
-    throw new ApiError(400, `Settlement amount ₹${amount} exceeds outstanding debt of ₹${outstandingAmount.toFixed(2)}`);
+  const recommendationAmount = Number(recommendation.amount.toFixed(2));
+
+  // Group settlements must be full settlements.
+  if (Math.abs(requestedAmount - recommendationAmount) > 0.01) {
+    throw new ApiError(
+      400,
+      `Full group settlement required. Outstanding amount is ₹${recommendationAmount.toFixed(2)}`,
+    );
   }
 
-  const { default: Settlement } = await import("../../models/Settlement.model.js");
+  const { default: Settlement } =
+    await import("../../models/Settlement.model.js");
 
   const session = await mongoose.startSession();
+  let settlement;
+
   try {
-    let settlement;
     await session.withTransaction(async () => {
-      // 4. Create Settlement document (pending verification)
+      // 3. Prevent duplicate pending requests in this group and direction.
+      const existingPending = await Settlement.findOne({
+        from: fromUserId,
+        to: toUserId,
+        group: groupId,
+        status: "pending",
+      }).session(session);
+
+      if (existingPending) {
+        throw new ApiError(
+          400,
+          "You already have a pending settlement with this member in this group",
+        );
+      }
+
+      // 4. Fetch eligible expenses in this group only.
+      const eligibleExpenses = await Expense.find({
+        group: groupId,
+        isActive: { $ne: false },
+        paidBy: toUserId,
+        "splits.user": fromUserId,
+      }).session(session);
+
+      // 5. Fetch accepted settlements between these two members.
+      const acceptedSettlements = await Settlement.find({
+        status: "accepted",
+        $or: [
+          { from: fromUserId, to: toUserId },
+          { from: toUserId, to: fromUserId },
+        ],
+      }).session(session);
+
+      // 6. Keep only settlements with explicit allocations
+      // referencing eligible expenses in this group.
+      const eligibleExpenseIds = new Set(
+        eligibleExpenses.map((expense) => expense._id.toString()),
+      );
+
+      const allocationAwareSettlements = acceptedSettlements.filter(
+        (settlement) =>
+          Array.isArray(settlement.allocations) &&
+          settlement.allocations.length > 0 &&
+          settlement.allocations.some((allocation) => {
+            const expenseId = allocation.expense?._id
+              ? allocation.expense._id.toString()
+              : allocation.expense?.toString();
+
+            return eligibleExpenseIds.has(expenseId);
+          }),
+      );
+
+      // 7. Calculate existing allocations for this pair and group.
+      const allocationMap = allocateSettlementsFIFO(
+        fromUserId.toString(),
+        toUserId.toString(),
+        eligibleExpenses,
+        allocationAwareSettlements,
+      );
+
+      const sortedExpenses = [...eligibleExpenses].sort((a, b) => {
+        const timeA = new Date(a.date || a.createdAt).getTime();
+        const timeB = new Date(b.date || b.createdAt).getTime();
+        return timeA - timeB;
+      });
+
+      const allocations = [];
+      let eligibleOutstanding = 0;
+
+      for (const expense of sortedExpenses) {
+        const split = expense.splits.find(
+          (item) =>
+            item.user.toString() === fromUserId.toString() &&
+            item.status === "accepted",
+        );
+
+        if (!split) continue;
+
+        const existingAllocation = allocationMap[expense._id.toString()];
+
+        const remainingAmount = existingAllocation
+          ? Number(existingAllocation.remainingAmount)
+          : Number(split.amount);
+
+        if (remainingAmount > 0) {
+          const roundedAmount = Number(remainingAmount.toFixed(2));
+
+          eligibleOutstanding += roundedAmount;
+
+          allocations.push({
+            expense: expense._id,
+            amount: roundedAmount,
+          });
+        }
+      }
+
+      eligibleOutstanding = Number(eligibleOutstanding.toFixed(2));
+
+      // 8. Verify that the group recommendation matches actual pair debt.
+      if (Math.abs(eligibleOutstanding - recommendationAmount) > 0.01) {
+        throw new ApiError(
+          400,
+          `This group recommendation cannot be mapped exactly to eligible expenses between these members. Eligible direct debt: ₹${eligibleOutstanding.toFixed(2)}. No settlement was created.`,
+        );
+      }
+
+      if (Math.abs(eligibleOutstanding - requestedAmount) > 0.01) {
+        throw new ApiError(
+          400,
+          "The requested amount does not match the eligible outstanding expenses",
+        );
+      }
+
+      if (allocations.length === 0) {
+        throw new ApiError(
+          400,
+          "No eligible outstanding expenses found for this settlement",
+        );
+      }
+
+      // 9. Lock allocated expenses in deterministic order.
+      const sortedExpenseIds = allocations
+        .map((allocation) => allocation.expense)
+        .sort((a, b) => a.toString().localeCompare(b.toString()));
+
+      for (const expenseId of sortedExpenseIds) {
+        const lockedExpense = await Expense.findOneAndUpdate(
+          { _id: expenseId },
+          { $inc: { settlementLockVersion: 1 } },
+          { new: true, session },
+        );
+
+        if (!lockedExpense) {
+          throw new ApiError(
+            409,
+            "An expense changed while creating the settlement. Please retry.",
+          );
+        }
+      }
+
+      // 10. Create settlement with exact allocations.
+      const expenseIds = allocations.map((allocation) => allocation.expense);
+
       settlement = new Settlement({
         from: fromUserId,
         to: toUserId,
-        amount,
+        amount: eligibleOutstanding,
         status: "pending",
         group: groupId,
+        expenses: expenseIds,
+        allocations,
       });
+
       await settlement.save({ session });
 
-      // 5. Create Notification
-      const sender = await User.findById(fromUserId).select("name").session(session);
+      // 11. Create notification within the transaction.
+      const sender = await User.findById(fromUserId)
+        .select("name")
+        .session(session);
+
       const senderName = sender?.name || "Someone";
 
       const notification = new Notification({
@@ -642,18 +1128,23 @@ export const settleUpGroup = async (fromUserId, groupId, { toUserId, amount }) =
         sender: fromUserId,
         settlement: settlement._id,
         type: "settlement_request",
-        message: `${senderName} sent you a group settlement request of ₹${amount} for "${group.name}"`,
+        message: `${senderName} sent you a group settlement request of ₹${settlement.amount} for "${group.name}"`,
       });
+
       await notification.save({ session });
     });
-
-    // 6. Socket.IO emissions outside transaction
-    if (settlement) {
-      socketManager.sendToUser(toUserId.toString(), "settlement_request", settlement);
-    }
-
-    return settlement;
   } finally {
     await session.endSession();
   }
+
+  // 10. Emit socket event only after successful transaction commit.
+  if (settlement) {
+    socketManager.sendToUser(
+      toUserId.toString(),
+      "settlement_request",
+      settlement,
+    );
+  }
+
+  return settlement;
 };

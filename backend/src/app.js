@@ -20,18 +20,34 @@ import { notFoundHandler } from "./middleware/notFound.middleware.js";
 
 const app = express();
 
+// // time each request on the server
+// app.use((req, res, next) => {
+//   const start = process.hrtime.bigint();
+//   res.on("finish", () => {
+//     const ms = Number(process.hrtime.bigint() - start) / 1e6;
+//     if (ms > 500) console.log(`SLOW ${req.method} ${req.originalUrl} ${ms.toFixed(0)}ms`);
+//   });
+//   next();
+// });
+
 // Security headers
 app.use(helmet());
 
 // Global Rate Limiter for all /api routes
 const globalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 1000, // Increased limit for development
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === "production" ? 1000 : 100000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: "Too many requests from this IP. Please try again later." },
 });
+
 app.use("/api", globalLimiter);
+
+
+
+
+
 
 // Manual CORS middleware (cors v2.8.5 has Express 5 compatibility issues)
 app.use((req, res, next) => {

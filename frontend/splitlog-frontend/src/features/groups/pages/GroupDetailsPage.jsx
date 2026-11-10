@@ -170,8 +170,8 @@ export default function GroupDetailsPage() {
   const isCurrentUserCreator = currentUserId === creatorId;
 
   // Handle member actions
-  const handleAddMember = async (userIdToAdd) => {
-    const res = await addMember(groupId, userIdToAdd);
+  const handleAddMember = async (usernameToAdd) => {
+    const res = await addMember(groupId, usernameToAdd);
     if (res.success && activeTab === "balances") {
       fetchGroupBalances(groupId).catch(() => {});
     }

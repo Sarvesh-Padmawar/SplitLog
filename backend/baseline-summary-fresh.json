@@ -1,0 +1,144 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+                "dashboard returns HTTP 200": {
+                    "name": "dashboard returns HTTP 200",
+                    "path": "::dashboard returns HTTP 200",
+                    "id": "d231a11d790684de213b86c5d14abca9",
+                    "passes": 1983,
+                    "fails": 0
+                }
+            }
+    },
+    "metrics": {
+        "http_req_duration": {
+            "med": 341.24305,
+            "max": 2612.8306,
+            "p(90)": 1016.60999,
+            "p(95)": 1102.9709899999998,
+            "avg": 487.4263622983865,
+            "min": 52.3957
+        },
+        "data_received": {
+            "count": 2514163,
+            "rate": 35385.894765622186
+        },
+        "vus": {
+            "value": 1,
+            "min": 1,
+            "max": 99
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 1984,
+            "value": 0
+        },
+        "http_reqs": {
+            "count": 1984,
+            "rate": 27.924050753668087
+        },
+        "vus_max": {
+            "value": 100,
+            "min": 100,
+            "max": 100
+        },
+        "dashboard_response_time": {
+            "p(95)": 1103.0766599999997,
+            "avg": 487.5714604135142,
+            "min": 52.3957,
+            "med": 341.323,
+            "max": 2612.8306,
+            "p(90)": 1016.67866,
+            "thresholds": {
+                "p(95)<500": true
+            }
+        },
+        "checks": {
+            "fails": 0,
+            "passes": 1983,
+            "thresholds": {
+                "rate>0.99": false
+            },
+            "value": 1
+        },
+        "http_req_waiting": {
+            "max": 2612.8306,
+            "p(90)": 1016.60999,
+            "p(95)": 1102.8872449999997,
+            "avg": 487.2257376512087,
+            "min": 52.3957,
+            "med": 340.8153
+        },
+        "http_req_duration{expected_response:true}": {
+            "p(90)": 1016.60999,
+            "p(95)": 1102.9709899999998,
+            "avg": 487.4263622983865,
+            "min": 52.3957,
+            "med": 341.24305,
+            "max": 2612.8306
+        },
+        "http_req_connecting": {
+            "med": 0,
+            "max": 1.6381,
+            "p(90)": 0,
+            "p(95)": 0,
+            "avg": 0.04830609879032257,
+            "min": 0
+        },
+        "data_sent": {
+            "count": 557429,
+            "rate": 7845.6026651040565
+        },
+        "iteration_duration": {
+            "max": 3613.1047,
+            "p(90)": 2016.8781199999999,
+            "p(95)": 2103.6591999999996,
+            "avg": 1488.30241891074,
+            "min": 1052.7975,
+            "med": 1341.8965
+        },
+        "http_req_blocked": {
+            "max": 11.4179,
+            "p(90)": 0,
+            "p(95)": 0.50911,
+            "avg": 0.06292258064516128,
+            "min": 0,
+            "med": 0
+        },
+        "http_req_tls_handshaking": {
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "avg": 0
+        },
+        "http_req_sending": {
+            "avg": 0.016101814516129034,
+            "min": 0,
+            "med": 0,
+            "max": 1.0041,
+            "p(90)": 0,
+            "p(95)": 0
+        },
+        "http_req_receiving": {
+            "med": 0,
+            "max": 1.6208,
+            "p(90)": 0.6836200000000001,
+            "p(95)": 0.869614999999999,
+            "avg": 0.18452283266129024,
+            "min": 0
+        },
+        "iterations": {
+            "count": 1983,
+            "rate": 27.90997613131241
+        }
+    },
+    "setup_data": {
+        "jwt": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI2YWQyMDQzMDA3MmRhZTA4NDMxM2YyODQiLCJpYXQiOjE3OTIzMjI1NDMsImV4cCI6MTc5MjkyNzM0M30.pvamIiyVSDt8qHrjysU6tYoHfgcrSx6J8QuuwzluP-c"
+    }
+}

@@ -12,10 +12,10 @@ import rateLimit from "express-rate-limit";
 // ── Auth Limiter ───────────────────────────────────────────────────────────
 // Prevents brute-force login attacks and mass registration.
 export const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 10,                   // max 10 attempts per window per IP
-  standardHeaders: true,     // Return RateLimit-* headers (draft-6)
-  legacyHeaders: false,      // Disable X-RateLimit-* headers
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === "production" ? 10 : 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: {
     message: "Too many attempts from this IP. Please try again in 15 minutes.",
   },

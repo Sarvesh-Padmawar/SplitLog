@@ -1,4 +1,4 @@
-import Expense from "../../models/Expense.model.js";
+﻿import Expense from "../../models/Expense.model.js";
 import Friendship from "../../models/Friendship.model.js";
 import Settlement from "../../models/Settlement.model.js";
 import {
@@ -7,12 +7,31 @@ import {
   deriveExpenseStatus,
   allocateSettlementsFIFO,
 } from "../../utils/balanceUtils.js";
-
+import User from "../../models/User.model.js";
+import { getCache, setCache } from "../../utils/cache.js";
 /**
  * Compiles aggregated dashboard summary values.
  */
 export const fetchDashboardSummary = async ({ userId }) => {
   const me = userId.toString();
+
+    // Read the durable cache version from MongoDB.
+  const user = await User.findById(me)
+    .select("dashboardSummaryVersion")
+    .lean();
+
+  const version = user?.dashboardSummaryVersion ?? 0;
+  const cacheKey = `dashboard:summary:${me}:v${version}`;
+
+  // Return cached summary when available.
+  const cachedSummary = await getCache(cacheKey);
+
+  if (cachedSummary !== null) {
+    console.log("[Dashboard Cache] HIT:", cacheKey);
+    return cachedSummary;
+  }
+
+  console.log("[Dashboard Cache] MISS:", cacheKey);
 
   // Fetch accepted settlements involving user
   const settlements = await Settlement.find({
@@ -31,7 +50,16 @@ export const fetchDashboardSummary = async ({ userId }) => {
     ],
   }).populate("paidBy", "_id");
 
-  return calculateDashboardSummary(me, expenses, settlements, monthStart);
+  const summary = calculateDashboardSummary(
+    me,
+    expenses,
+    settlements,
+    monthStart
+  );
+
+  await setCache(cacheKey, summary, 300);
+
+  return summary;
 };
 
 /**
@@ -41,7 +69,7 @@ export const fetchDashboardSummary = async ({ userId }) => {
 export const fetchRecentTransactions = async ({ userId }) => {
   const me = userId.toString();
 
-  // 1️⃣ Batch-fetch all relevant expenses upfront
+  // 1 Batch-fetch all relevant expenses upfront
   const expenses = await Expense.find({
     $or: [
       { paidBy: me },
@@ -51,24 +79,15 @@ export const fetchRecentTransactions = async ({ userId }) => {
     .populate("paidBy", "name _id")
     .populate("splits.user", "name _id");
 
-  // 2️⃣ Batch-fetch all accepted settlements upfront in a single indexed query
+  //  Batch-fetch all accepted settlements upfront in a single indexed query
   const allSettlements = await Settlement.find({
     status: "accepted",
     $or: [{ from: me }, { to: me }],
   }).populate("expenses", "_id");
 
-  // 3️⃣ Compile in-memory settledByFriend lookup map
-  const settledByFriend = {}; // { expenseId: Set<friendId> }
-  allSettlements.forEach((s) => {
-    const friendId = s.from.toString() === me ? s.to.toString() : s.from.toString();
-    (s.expenses || []).forEach((e) => {
-      const eid = e._id ? e._id.toString() : e.toString();
-      if (!settledByFriend[eid]) settledByFriend[eid] = new Set();
-      settledByFriend[eid].add(friendId);
-    });
-  });
 
-  // 4️⃣ Sandboxed in-memory FIFO allocation cache to prevent N+1 DB loops
+
+  //  Sandboxed in-memory FIFO allocation cache to prevent N+1 DB loops
   const fifoCache = {};
   const getFifoAllocation = (friendId) => {
     if (fifoCache[friendId]) return fifoCache[friendId];
@@ -92,7 +111,7 @@ export const fetchRecentTransactions = async ({ userId }) => {
     return allocationMap;
   };
 
-  // 5️⃣ Map transaction data in memory
+  // Map transaction data in memory
   const transactions = expenses.map((expense) => {
     const paidByMe = expense.paidBy?._id?.toString() === me;
     const eid = expense._id.toString();
@@ -157,9 +176,46 @@ export const fetchRecentTransactions = async ({ userId }) => {
       }
     }
 
-    const settledFriendIds = settledByFriend[eid] || new Set();
-    const { status, acceptedCount, totalFriends, settledFriends } = deriveExpenseStatus(me, expense, settledFriendIds);
+    // Build actual settlement allocations for this expense.
+    const allocationsByFriend = {};
 
+    if (paidByMe) {
+      expense.splits.forEach((split) => {
+        const friendId = uid(split);
+
+        if (friendId === me || split.status !== "accepted") return;
+
+        const allocationMap = getFifoAllocation(friendId);
+        allocationsByFriend[friendId] = allocationMap[eid] || {
+          paidAmount: 0,
+          remainingAmount: split.amount,
+          status: "open",
+        };
+      });
+    } else {
+      const payerId = expense.paidBy?._id
+        ? expense.paidBy._id.toString()
+        : expense.paidBy.toString();
+
+      const mySplit = expense.splits.find((split) => uid(split) === me);
+
+      if (mySplit?.status === "accepted") {
+        const allocationMap = getFifoAllocation(payerId);
+
+        allocationsByFriend[me] = allocationMap[eid] || {
+          paidAmount: 0,
+          remainingAmount: mySplit.amount,
+          status: "open",
+        };
+      }
+    }
+
+    const {
+      status,
+      acceptedCount,
+      totalFriends,
+      settledFriends,
+    } = deriveExpenseStatus(me, expense, allocationsByFriend);
     const date = new Date(expense.date || expense.createdAt);
 
     return {

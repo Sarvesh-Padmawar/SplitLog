@@ -14,7 +14,7 @@ export const createUser = async ({ name, username, email, password }) => {
   });
 
   if (userExist) {
-    const error = new Error("Registration failed. Please check your details and try again.");
+    const error = new Error("Registration failed. User allready exists with the provided email or username.");
     error.status = 400;
     throw error;
   }

@@ -61,9 +61,10 @@ export const validateUpdateGroup = (data) => {
  */
 export const validateAddMember = (data) => {
   const schema = Joi.object({
-    userId: Joi.string().custom(objectId).required().messages({
-      "string.empty": "User ID is required",
-      "any.required": "User ID is required",
+    username: Joi.string().trim().lowercase().min(6).required().messages({
+      "string.empty": "Username is required",
+      "string.min": "Username must be at least 6 characters",
+      "any.required": "Username is required",
     }),
   });
 

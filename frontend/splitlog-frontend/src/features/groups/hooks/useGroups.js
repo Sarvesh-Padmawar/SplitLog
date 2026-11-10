@@ -90,13 +90,13 @@ export function useGroups() {
   };
 
   /**
-   * Adds a member by user ID to a group.
+   * Adds a member by username to a group.
    */
-  const addMember = async (groupId, userId) => {
+  const addMember = async (groupId, username) => {
     setActionLoading(true);
     setActionError(null);
     try {
-      const response = await groupApi.addMember(groupId, userId);
+      const response = await groupApi.addMember(groupId, username);
       // Backend returns { success: true, message: '...', data: updatedGroup }
       const updatedGroup = response.data;
       if (updatedGroup && groupDetails && groupDetails._id === groupId) {

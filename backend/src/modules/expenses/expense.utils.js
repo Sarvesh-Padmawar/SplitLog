@@ -1,9 +1,11 @@
+
 import Friendship from "../../models/Friendship.model.js";
 
 export const buildSplits = async ({
   paidBy,
   totalAmount,
   splits,
+  session,
 }) => {
   let finalSplits = [];
   let sum = 0;
@@ -33,14 +35,21 @@ export const buildSplits = async ({
     if (seenUsers.has(user.toString())) {
       throw new Error("Duplicate user in splits");
     }
+
     seenUsers.add(user.toString());
 
-    const isFriend = await Friendship.findOne({
+    let friendshipQuery = Friendship.findOne({
       $or: [
         { user1: paidBy, user2: user },
         { user1: user, user2: paidBy },
       ],
     });
+
+    if (session) {
+      friendshipQuery = friendshipQuery.session(session);
+    }
+
+    const isFriend = await friendshipQuery;
 
     if (!isFriend) {
       throw new Error("Split includes non-friend user");

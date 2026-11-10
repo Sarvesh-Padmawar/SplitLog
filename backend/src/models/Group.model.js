@@ -32,6 +32,11 @@ const groupSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+
+    balanceVersion: {
+      type: Number,
+      default: 0,
+    },
   },
   {
     timestamps: true,
