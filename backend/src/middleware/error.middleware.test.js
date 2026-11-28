@@ -42,6 +42,66 @@ describe("errorHandler", () => {
     });
   });
 
+  it("uses a plain error's status property when it is 404", () => {
+    const error = new Error("Not found");
+    error.status = 404;
+
+    expect(handleError(error).statusCode).toBe(404);
+  });
+
+  it("uses a plain error's status property when it is 409", () => {
+    const error = new Error("Conflict");
+    error.status = 409;
+
+    expect(handleError(error).statusCode).toBe(409);
+  });
+
+  it("uses a plain error's statusCode property when it is 403", () => {
+    const error = new Error("Forbidden");
+    error.statusCode = 403;
+
+    expect(handleError(error).statusCode).toBe(403);
+  });
+
+  it("defaults a plain error without a status to 500", () => {
+    const response = handleError(new Error("Unhandled failure"));
+
+    expect(response.statusCode).toBe(500);
+  });
+
+  it.each([399, 600, 404.5, "404"])(
+    "defaults invalid status %s to 500",
+    (status) => {
+      const error = new Error("Invalid status");
+      error.status = status;
+
+      expect(handleError(error).statusCode).toBe(500);
+    }
+  );
+
+  it("hides 5xx error details in production", () => {
+    const previousNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+
+    try {
+      const error = new Error("Database password leaked");
+      error.status = 500;
+      const response = handleError(error);
+
+      expect(response.statusCode).toBe(500);
+      expect(response.body).toEqual({
+        success: false,
+        message: "Internal Server Error",
+      });
+    } finally {
+      if (previousNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = previousNodeEnv;
+      }
+    }
+  });
+
   it("preserves explicit operational status and response details", () => {
     const response = handleError(new ApiError(403, "Forbidden", ["policy"]));
 

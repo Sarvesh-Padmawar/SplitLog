@@ -10,11 +10,17 @@ import { ApiError } from "../utils/ApiError.js";
  */
 export const errorHandler = (err, req, res, next) => {
   let error = err;
+  const requestedStatusCode = err.statusCode ?? err.status ?? 500;
+  let statusCode =
+    Number.isInteger(requestedStatusCode) &&
+    requestedStatusCode >= 400 &&
+    requestedStatusCode <= 599
+      ? requestedStatusCode
+      : 500;
 
   // If the error is not an instance of our custom ApiError,
   // we need to convert it into one for a standardized response.
   if (!(error instanceof ApiError)) {
-    const statusCode = error.statusCode || 500;
     const message = error.message || "Something went wrong";
     error = new ApiError(statusCode, message, error?.errors || [], err.stack);
   }
@@ -24,19 +30,22 @@ export const errorHandler = (err, req, res, next) => {
   // Mongoose bad ObjectId
   if (err.name === "CastError") {
     const message = `Resource not found. Invalid: ${err.path}`;
-    error = new ApiError(400, message);
+    statusCode = 400;
+    error = new ApiError(statusCode, message);
   }
 
   // Mongoose duplicate key
   if (err.code === 11000) {
     const message = `Duplicate field value entered: ${Object.keys(err.keyValue).join(", ")}`;
-    error = new ApiError(400, message);
+    statusCode = 400;
+    error = new ApiError(statusCode, message);
   }
 
   // Mongoose validation error
   if (err.name === "ValidationError") {
     const message = Object.values(err.errors).map((val) => val.message).join(", ");
-    error = new ApiError(400, message);
+    statusCode = 400;
+    error = new ApiError(statusCode, message);
   }
 
   /* --- JWT Error Normalization --- */
@@ -44,13 +53,15 @@ export const errorHandler = (err, req, res, next) => {
   // Wrong JWT error
   if (err.name === "JsonWebTokenError") {
     const message = "JSON Web Token is invalid. Try again!";
-    error = new ApiError(401, message);
+    statusCode = 401;
+    error = new ApiError(statusCode, message);
   }
 
   // JWT EXPIRED error
   if (err.name === "TokenExpiredError") {
     const message = "JSON Web Token is expired. Try again!";
-    error = new ApiError(401, message);
+    statusCode = 401;
+    error = new ApiError(statusCode, message);
   }
 
   /* --- Send Response --- */
@@ -70,5 +81,10 @@ export const errorHandler = (err, req, res, next) => {
     console.error(err);
   }
 
-  return res.status(error.statusCode || 500).json(response);
+  if (process.env.NODE_ENV === "production" && statusCode >= 500) {
+    response.message = "Internal Server Error";
+    delete response.errors;
+  }
+
+  return res.status(statusCode).json(response);
 };
