@@ -32,6 +32,20 @@ const settlementSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Group",
     },
+    allocations: [
+      {
+        expense: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Expense",
+          required: true,
+        },
+        amount: {
+          type: Number,
+          required: true,
+          min: 0.01,
+        },
+      },
+    ],
   },
   { timestamps: true }
 );

@@ -1,0 +1,150 @@
+{
+    "metrics": {
+        "http_req_blocked": {
+            "avg": 0.6216645161290323,
+            "min": 0,
+            "med": 0,
+            "max": 19.2716,
+            "p(90)": 0,
+            "p(95)": 0
+        },
+        "data_sent": {
+            "count": 9378,
+            "rate": 306.91294607700553
+        },
+        "vus_max": {
+            "max": 3,
+            "value": 3,
+            "min": 3
+        },
+        "http_req_connecting": {
+            "avg": 0.037703225806451614,
+            "min": 0,
+            "med": 0,
+            "max": 1.1688,
+            "p(90)": 0,
+            "p(95)": 0
+        },
+        "http_req_duration{expected_response:true}": {
+            "max": 255.9028,
+            "p(90)": 255.27865000000003,
+            "p(95)": 255.59072500000002,
+            "avg": 223.20063333333334,
+            "min": 188.0725,
+            "med": 223.95765
+        },
+        "http_req_waiting": {
+            "med": 1.3877,
+            "max": 254.4557,
+            "p(90)": 4.1048399999999985,
+            "p(95)": 189.35365999999996,
+            "avg": 15.896273118279584,
+            "min": 0.4793
+        },
+        "iterations": {
+            "rate": 2.9454217473800917,
+            "count": 90
+        },
+        "http_reqs": {
+            "count": 93,
+            "rate": 3.0436024722927613
+        },
+        "http_req_duration": {
+            "max": 255.9028,
+            "p(90)": 4.1048399999999985,
+            "p(95)": 189.90697999999995,
+            "avg": 16.15603225806453,
+            "min": 0.5066,
+            "med": 1.5974
+        },
+        "login_response_time": {
+            "avg": 235.6241,
+            "min": 196.315,
+            "med": 254.6545,
+            "max": 255.9028,
+            "p(90)": 255.65314,
+            "p(95)": 255.77797
+        },
+        "http_req_tls_handshaking": {
+            "p(95)": 0,
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0
+        },
+        "vus": {
+            "value": 3,
+            "min": 3,
+            "max": 3
+        },
+        "http_req_sending": {
+            "min": 0,
+            "med": 0,
+            "max": 0.7795,
+            "p(90)": 0,
+            "p(95)": 0.1783999999999962,
+            "avg": 0.03604301075268817
+        },
+        "http_req_failed": {
+            "passes": 87,
+            "fails": 6,
+            "value": 0.9354838709677419
+        },
+        "checks": {
+            "passes": 6,
+            "fails": 87,
+            "value": 0.06451612903225806
+        },
+        "http_req_receiving": {
+            "p(95)": 1.0097399999999999,
+            "avg": 0.22371612903225807,
+            "min": 0,
+            "med": 0,
+            "max": 3.2445,
+            "p(90)": 0.7745599999999999
+        },
+        "iteration_duration": {
+            "min": 1000.9605,
+            "med": 1002.392,
+            "max": 1468.771,
+            "p(90)": 1004.34396,
+            "p(95)": 1011.23636,
+            "avg": 1018.2063144444453
+        },
+        "dashboard_response_time": {
+            "p(90)": 3.0059900000000015,
+            "p(95)": 8.742924999999978,
+            "avg": 8.84043,
+            "min": 0.5066,
+            "med": 1.5742500000000001,
+            "max": 251.6003
+        },
+        "data_received": {
+            "count": 116316,
+            "rate": 3806.6630663140304
+        }
+    },
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+                "login successful": {
+                    "name": "login successful",
+                    "path": "::login successful",
+                    "id": "72410831cb1258cbc9a2391f92e33c94",
+                    "passes": 3,
+                    "fails": 0
+                },
+                "dashboard returns HTTP 200": {
+                    "fails": 87,
+                    "name": "dashboard returns HTTP 200",
+                    "path": "::dashboard returns HTTP 200",
+                    "id": "d231a11d790684de213b86c5d14abca9",
+                    "passes": 3
+                }
+            }
+    }
+}

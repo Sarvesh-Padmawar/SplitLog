@@ -2,6 +2,7 @@ import React, { createContext, useEffect, useState } from "react";
 import { socket } from "./socket";
 import { useAuth } from "../../modules/auth/hooks/useAuth";
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const SocketContext = createContext(null);
 
 /**
@@ -50,9 +51,6 @@ export const SocketProvider = ({ children }) => {
     socket.on("disconnect", onDisconnect);
     socket.on("connect_error", onConnectError);
     socket.on("pong", onPong);
-
-    // Initial connection state alignment
-    setIsConnected(socket.connected);
 
     // Cleanup: remove listeners and close connection if component unmounts
     return () => {

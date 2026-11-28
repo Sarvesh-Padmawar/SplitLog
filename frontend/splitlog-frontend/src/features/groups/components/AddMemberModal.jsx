@@ -5,9 +5,9 @@ import api from "../../../shared/services/axios";
 import { extractData } from "../../../shared/utils/apiHelper";
 import { showToast } from "../../../components/toastStore";
 
-// Zod validation schema for raw userId
+// Zod validation schema for a username
 const memberSchema = z.object({
-  userId: z.string().trim().min(1, "User ID is required").length(24, "User ID must be a valid 24-character hex ID"),
+  username: z.string().trim().min(6, "Username must be at least 6 characters"),
 });
 
 /**
@@ -15,17 +15,17 @@ const memberSchema = z.object({
  * Renders the modal overlay for adding a member to the group.
  */
 export default function AddMemberModal({ open, onClose, onSubmit, groupMembers, loading }) {
-  const [userId, setUserId] = useState("");
+  const [username, setUsername] = useState("");
   const [friends, setFriends] = useState([]);
   const [loadingFriends, setLoadingFriends] = useState(false);
   const [validationError, setValidationError] = useState("");
-  const [selectedFriendId, setSelectedFriendId] = useState("");
+  const [selectedFriendUsername, setSelectedFriendUsername] = useState("");
 
   // Fetch friends list when the modal is opened
   useEffect(() => {
     if (!open) {
-      setUserId("");
-      setSelectedFriendId("");
+      setUsername("");
+      setSelectedFriendUsername("");
       setValidationError("");
       return;
     }
@@ -53,18 +53,18 @@ export default function AddMemberModal({ open, onClose, onSubmit, groupMembers, 
   const memberIds = new Set(groupMembers?.map((m) => m._id) || []);
   const addableFriends = friends.filter((friend) => !memberIds.has(friend._id));
 
-  // Sync selected friend with userId input
+  // Sync selected friend with the username input
   const handleFriendChange = (e) => {
-    const friendId = e.target.value;
-    setSelectedFriendId(friendId);
-    setUserId(friendId);
+    const friendUsername = e.target.value;
+    setSelectedFriendUsername(friendUsername);
+    setUsername(friendUsername);
     setValidationError("");
   };
 
-  const handleManualIdChange = (e) => {
+  const handleUsernameChange = (e) => {
     const value = e.target.value;
-    setUserId(value);
-    setSelectedFriendId(""); // Deselect dropdown if typing manually
+    setUsername(value);
+    setSelectedFriendUsername(""); // Deselect dropdown if typing manually
     setValidationError("");
   };
 
@@ -73,13 +73,13 @@ export default function AddMemberModal({ open, onClose, onSubmit, groupMembers, 
     setValidationError("");
 
     // Validate inputs
-    const result = memberSchema.safeParse({ userId });
+    const result = memberSchema.safeParse({ username });
     if (!result.success) {
-      setValidationError(result.error.errors[0].message);
+      setValidationError(result.error.issues[0].message);
       return;
     }
 
-    const res = await onSubmit(userId.trim());
+    const res = await onSubmit(username.trim());
     if (res?.success) {
       showToast("Member added successfully!", "success");
       onClose();
@@ -137,7 +137,7 @@ export default function AddMemberModal({ open, onClose, onSubmit, groupMembers, 
               ) : addableFriends.length > 0 ? (
                 <select
                   id="friend-select"
-                  value={selectedFriendId}
+                  value={selectedFriendUsername}
                   onChange={handleFriendChange}
                   className="w-full h-11 px-4 rounded-xl bg-white/[0.04] border border-white/[0.08] text-sm text-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500/40 transition-all duration-200"
                 >
@@ -145,7 +145,7 @@ export default function AddMemberModal({ open, onClose, onSubmit, groupMembers, 
                     -- Pick a friend --
                   </option>
                   {addableFriends.map((friend) => (
-                    <option key={friend._id} value={friend._id} className="bg-surface-200 text-gray-200">
+                    <option key={friend._id} value={friend.username} className="bg-surface-200 text-gray-200">
                       {friend.name} (@{friend.username})
                     </option>
                   ))}
@@ -163,22 +163,21 @@ export default function AddMemberModal({ open, onClose, onSubmit, groupMembers, 
                 <div className="w-full border-t border-white/[0.06]"></div>
               </div>
               <div className="relative bg-[#0d1522] px-3 text-[10px] uppercase font-bold text-gray-600 tracking-wider">
-                Or enter manually
+                Or enter a username
               </div>
             </div>
 
-            {/* Option B: Enter User ID Manually */}
+            {/* Option B: Enter username manually */}
             <div className="space-y-1.5">
-              <label htmlFor="manual-userid" className="text-xs text-gray-500 uppercase tracking-wider font-semibold">
-                User ID *
+              <label htmlFor="manual-username" className="text-xs text-gray-500 uppercase tracking-wider font-semibold">
+                Username *
               </label>
               <input
-                id="manual-userid"
+                id="manual-username"
                 type="text"
-                placeholder="Enter 24-character User ID"
-                value={userId}
-                onChange={handleManualIdChange}
-                maxLength={24}
+                placeholder="Enter username"
+                value={username}
+                onChange={handleUsernameChange}
                 className="w-full h-11 px-4 rounded-xl bg-white/[0.04] border border-white/[0.08] text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500/40 transition-all duration-200"
                 required
               />
@@ -196,7 +195,7 @@ export default function AddMemberModal({ open, onClose, onSubmit, groupMembers, 
             </button>
             <button
               type="submit"
-              disabled={loading || !userId.trim()}
+              disabled={loading || !username.trim()}
               className="flex-1 h-11 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-sm font-semibold hover:from-emerald-400 hover:to-teal-400 shadow-glow hover:shadow-glow-lg transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {loading ? (

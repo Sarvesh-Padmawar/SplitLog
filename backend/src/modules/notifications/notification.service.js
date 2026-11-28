@@ -7,7 +7,12 @@ import {
   buildPaginatedResponse,
 } from "../../utils/pagination.js";
 import { ApiError } from "../../utils/ApiError.js";
-
+import mongoose from "mongoose";
+import { incrementDashboardVersions } from "../../utils/dashboardVersion.js";
+import {
+  incrementGroupBalanceVersion,
+  logGroupBalanceInvalidation,
+} from "../../utils/groupBalanceVersion.js";
 /**
  * Fetches the paginated list of notifications and aggregates total unread badge counts.
  */
@@ -79,57 +84,128 @@ export const updateAllNotificationsRead = async ({ userId }) => {
  * Atomically responds to a settlement request from within a notification.
  * Mutates both Settlement status and Notification read state.
  */
-export const processSettlementResponse = async ({ userId, notificationId, status }) => {
+export const processSettlementResponse = async ({
+  userId,
+  notificationId,
+  status,
+}) => {
   if (!["accepted", "rejected"].includes(status)) {
     throw new ApiError(400, "Status must be either accepted or rejected");
   }
 
-  // Find the pending notification
-  const notification = await Notification.findOne({
-    _id: notificationId,
-    recipient: userId,
-    type: "settlement_request",
+  const session = await mongoose.startSession();
+
+  let settlement;
+  let groupBalanceVersion;
+
+  try {
+    await session.withTransaction(async () => {
+      // 1. Find the notification belonging to this user.
+      const notification = await Notification.findOne({
+        _id: notificationId,
+        recipient: userId,
+        type: "settlement_request",
+      }).session(session);
+
+      if (!notification) {
+        throw new ApiError(404, "Notification not found");
+      }
+
+      if (notification.read) {
+        throw new ApiError(400, "Already responded");
+      }
+
+      // 2. Atomically transition the settlement from pending.
+      settlement = await Settlement.findOneAndUpdate(
+        {
+          _id: notification.settlement,
+          to: userId,
+          status: "pending",
+        },
+        {
+          $set: { status },
+        },
+        {
+          new: true,
+          runValidators: true,
+          session,
+        }
+      );
+
+      if (!settlement) {
+        const existingSettlement = await Settlement.findById(
+          notification.settlement
+        ).session(session);
+
+        if (!existingSettlement) {
+          throw new ApiError(404, "Settlement not found");
+        }
+
+        if (existingSettlement.to.toString() !== userId.toString()) {
+          throw new ApiError(403, "Unauthorized action");
+        }
+
+        throw new ApiError(
+          400,
+          `Settlement already ${existingSettlement.status}`
+        );
+      }
+
+      // 3. Mark notification as read in the same transaction.
+      notification.read = true;
+      await notification.save({ session });
+
+      // 4. Invalidate both dashboard caches only on acceptance.
+      // 4. Invalidate dashboard and group balance caches on acceptance.
+      if (status === "accepted") {
+        await incrementDashboardVersions(
+          [settlement.from, settlement.to],
+          session
+        );
+
+        if (settlement.group) {
+          groupBalanceVersion = await incrementGroupBalanceVersion(
+            settlement.group,
+            session
+          );
+        }
+      }
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  if (groupBalanceVersion !== undefined) {
+    logGroupBalanceInvalidation(settlement.group, groupBalanceVersion);
+  }
+
+  // 5. Emit socket event only after successful commit.
+  socketManager.sendToUser(userId.toString(), "notification_read", {
+    notificationId,
   });
 
-  if (!notification) {
-    throw new ApiError(404, "Notification not found");
-  }
-
-  if (notification.read) {
-    throw new ApiError(400, "Already responded");
-  }
-
-  // Find and update the settlement
-  const settlement = await Settlement.findById(notification.settlement);
-  if (!settlement) {
-    throw new ApiError(404, "Settlement not found");
-  }
-
-  if (settlement.status !== "pending") {
-    throw new ApiError(400, `Settlement already ${settlement.status}`);
-  }
-
-  // Update settlement status
-  settlement.status = status;
-  await settlement.save();
-
-  // Mark notification as read
-  notification.read = true;
-  await notification.save();
-
-  // Emit socket event to the recipient that notification was read/responded
-  socketManager.sendToUser(userId.toString(), "notification_read", { notificationId });
-
-  // If this is a group settlement, notify the group room about the update (balances changed)
+  // 6. Preserve group settlement update behavior.
   if (settlement.group) {
     try {
       const { default: Group } = await import("../../models/Group.model.js");
-      const group = await Group.findOne({ _id: settlement.group, isActive: true }).populate("members", "name username email");
+
+      const group = await Group.findOne({
+        _id: settlement.group,
+        isActive: true,
+      }).populate("members", "name username email");
+
       if (group) {
-        socketManager.sendToRoom(`group:${settlement.group}`, "group_updated", group);
+        socketManager.sendToRoom(
+          `group:${settlement.group}`,
+          "group_updated",
+          group
+        );
       }
     } catch (err) {
-      console.error("[NotificationService] Failed to emit group_updated on settlement response:", err);
+      console.error(
+        "[NotificationService] Failed to emit group_updated on settlement response:",
+        err
+      );
     }
   }
 

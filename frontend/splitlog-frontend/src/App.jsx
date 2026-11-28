@@ -23,7 +23,7 @@ import { SocketProvider } from "./services/socket/SocketProvider";
 
 
 function AppRoutes() {
-  const { user, initialized } = useAuth();
+  const { initialized } = useAuth();
 
   // Show a full-screen spinner while the initial auth check is resolving
   if (!initialized) {
@@ -39,6 +39,7 @@ function AppRoutes() {
       <ToastContainer />
 
       <Routes>
+
         {/* AUTH — redirect to dashboard if already logged in */}
         <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
         <Route path="/signup" element={<PublicRoute><Signup /></PublicRoute>} />

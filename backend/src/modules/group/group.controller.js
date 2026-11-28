@@ -89,7 +89,11 @@ export const addMember = asyncHandler(async (req, res) => {
     throw new ApiError(400, validation.error);
   }
 
-  const updatedGroup = await groupService.addMember(req.user, groupId, req.body.userId);
+  const updatedGroup = await groupService.addMember(
+    req.user,
+    groupId,
+    validation.value.username,
+  );
 
   res.status(200).json({
     success: true,

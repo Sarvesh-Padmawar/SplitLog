@@ -47,20 +47,72 @@ export const assertLedgerInvariants = (youOwe, theyOwe, netBalance) => {
  * @param {Array} expenses - All shared expenses between two users
  * @returns {Array} - Active, non-orphan settlements
  */
+
+
+
+
+/**
+ * Safely extracts an ID from either a populated document or an ObjectId.
+ */
+export const getId = (value) => {
+  if (!value) return null;
+  return (value._id || value).toString();
+};
+
+/**
+ * Returns the expense IDs explicitly linked to a settlement.
+ * Supports both the new allocations structure and legacy expenses array.
+ */
+export const getSettlementExpenseIds = (settlement) => {
+  const allocationIds = (settlement.allocations || [])
+    .map((allocation) => getId(allocation.expense))
+    .filter(Boolean);
+
+  if (allocationIds.length > 0) {
+    return allocationIds;
+  }
+
+  // Backward compatibility with older settlements.
+  return (settlement.expenses || [])
+    .map(getId)
+    .filter(Boolean);
+};
+
+/**
+ * Returns the explicit amount allocated to a particular expense.
+ * Returns null when the settlement has no explicit allocations.
+ */
+export const getExplicitExpenseAllocation = (settlement, expenseId) => {
+  if (!Array.isArray(settlement.allocations)) return null;
+
+  const allocation = settlement.allocations.find(
+    (item) => getId(item.expense) === getId(expenseId)
+  );
+
+  return allocation ? Number(allocation.amount) : 0;
+};
+
+
+
+
 export const filterActiveSettlements = (settlements, expenses) => {
-  return settlements.filter((s) => {
-    if (!s.expenses || s.expenses.length === 0) return false;
-    return s.expenses.some((eId) => {
-      const idStr = eId._id ? eId._id.toString() : eId.toString();
-      return expenses.some((exp) => exp._id.toString() === idStr);
-    });
+  const activeExpenseIds = new Set(
+    expenses.map((expense) => getId(expense._id))
+  );
+
+  return settlements.filter((settlement) => {
+    if (settlement.status !== "accepted") return false;
+
+    const linkedExpenseIds = getSettlementExpenseIds(settlement);
+
+    return linkedExpenseIds.some((id) => activeExpenseIds.has(id));
   });
 };
 
 /**
  * Builds a Set of expense IDs that are part of fully accepted settlements.
  * Provided for backward-compatibility with other parts of the application.
- * 
+ *
  * @param {Array} settlements - List of settlement objects
  * @returns {Set<string>} - Set of stringified expense IDs
  */
@@ -80,7 +132,7 @@ export const buildSettledExpenseIds = (settlements) => {
  * Calculates exact outstanding balance between two specific friends based on their
  * accepted expenses and accepted settlements.
  * Uses a mathematically robust, symmetric, uncapped subtraction ledger offset:
- * 
+ *
  * WHY CAPPED SUBTRACTION WAS MATHEMATICALLY INCORRECT:
  * Previously, the code capped owe-directions at 0 *before* offset:
  *   youOwe = Math.max(0, expenseYouOwe - settledByMe);
@@ -94,7 +146,7 @@ export const buildSettledExpenseIds = (settlements) => {
  * We offset the gross active debts and gross active settlements in a single uncapped subtraction:
  *   Net Balance = (GrossTheyOwe - SettledByFriend) - (GrossYouOwe - SettledByMe)
  * With a zero-expense safeguard to completely prevent phantom balances when no active expenses exist.
- * 
+ *
  * @param {string} me - Current user ID string
  * @param {string} friendId - Target friend ID string
  * @param {Array} expenses - Shared expenses involving both users
@@ -105,7 +157,7 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
   let expenseTheyOwe = 0;
   let expenseYouOwe = 0;
 
-  // 1️⃣ Sum accepted splits from expenses
+  // 1 Sum accepted splits from expenses
   expenses.forEach((expense) => {
     const payerId = expense.paidBy._id ? expense.paidBy._id.toString() : expense.paidBy.toString();
     const paidByMe = payerId === me;
@@ -115,7 +167,7 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
 
     expense.splits.forEach((split) => {
       if (split.status !== "accepted") return;
-      
+
       const splitUserId = split.user._id ? split.user._id.toString() : split.user.toString();
 
       if (paidByFriend && splitUserId === me) {
@@ -129,22 +181,54 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
   // Filter out orphan/deleted-expense settlements to prevent leakage
   const activeSettlements = filterActiveSettlements(settlements, expenses);
 
-  // 2️⃣ Sum accepted active settlements
+  // 2Sum accepted active settlements
+
+// 2 Sum accepted settlements using exact allocations when available.
   let settledByMe = 0;
   let settledByFriend = 0;
+
+  const activeExpenseIds = new Set(expenses.map((e) => getId(e._id)));
 
   activeSettlements.forEach((settlement) => {
     if (settlement.status !== "accepted") return;
 
-    const fromId = settlement.from._id ? settlement.from._id.toString() : settlement.from.toString();
-    const toId = settlement.to._id ? settlement.to._id.toString() : settlement.to.toString();
+    const fromId = getId(settlement.from);
+    const toId = getId(settlement.to);
 
-    if (fromId === me && toId === friendId) {
-      settledByMe += settlement.amount; // I paid friend to settle debt
-    } else if (fromId === friendId && toId === me) {
-      settledByFriend += settlement.amount; // Friend paid me to settle debt
+    const paidByMe = fromId === me && toId === friendId;
+    const paidByFriend = fromId === friendId && toId === me;
+
+    if (!paidByMe && !paidByFriend) return;
+
+    let applicableAmount = 0;
+
+    if (
+      Array.isArray(settlement.allocations) &&
+      settlement.allocations.length > 0
+    ) {
+      // New settlements: count only allocations belonging to these expenses.
+      settlement.allocations.forEach((allocation) => {
+        const expenseId = getId(allocation.expense);
+
+        if (activeExpenseIds.has(expenseId)) {
+          applicableAmount += Number(allocation.amount) || 0;
+        }
+      });
+    } else {
+      // Legacy settlements: retain the previous total-amount behavior.
+      applicableAmount = Number(settlement.amount) || 0;
+    }
+
+    if (paidByMe) {
+      settledByMe += applicableAmount;
+    } else {
+      settledByFriend += applicableAmount;
     }
   });
+
+  settledByMe = roundCurrency(settledByMe);
+  settledByFriend = roundCurrency(settledByFriend);
+
 
   // Optional debug audit mode (LEDGER_DEBUG=true)
   if (process.env.LEDGER_DEBUG === "true") {
@@ -156,7 +240,7 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
     console.log(`  - settledByFriend (friend active payments): ${settledByFriend}`);
   }
 
-  // 3️⃣ Symmetric Uncapped Ledger Offset with zero-expense safeguard:
+  // 3Symmetric Uncapped Ledger Offset with zero-expense safeguard:
   // If no active expenses exist, both sides owe exactly 0. This prevents phantom balances on orphan settlements.
   if (expenseTheyOwe === 0 && expenseYouOwe === 0) {
     if (process.env.LEDGER_DEBUG === "true") {
@@ -203,7 +287,7 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
 
 /**
  * Calculates outstanding balances across all friends for the ledger view.
- * 
+ *
  * @param {string} me - Current user ID string
  * @param {Array} friendships - List of friendship objects
  * @param {Array} expenses - All expenses involving the user
@@ -215,7 +299,7 @@ export const calculateNetBalances = (me, friendships, expenses, settlements) => 
     const friend = f.user1._id.toString() === me ? f.user2 : f.user1;
     const friendId = friend._id.toString();
 
-    // 1️⃣ Filter expenses and settlements for this specific friend
+    // 1Filter expenses and settlements for this specific friend
     const friendExpenses = expenses.filter((e) => {
       const payerId = e.paidBy._id ? e.paidBy._id.toString() : e.paidBy.toString();
       const hasMe = e.splits.some((s) => (s.user._id ? s.user._id.toString() : s.user.toString()) === me);
@@ -229,10 +313,10 @@ export const calculateNetBalances = (me, friendships, expenses, settlements) => 
       return (fromId === me && toId === friendId) || (fromId === friendId && toId === me);
     });
 
-    // 2️⃣ Calculate balance
+    // 2Calculate balance
     const { youOwe, theyOwe, netBalance } = calculateFriendBalance(me, friendId, friendExpenses, friendSettlements);
 
-    // 3️⃣ Count pending expenses between me and this friend
+    // 3 Count pending expenses between me and this friend
     let pendingExpenses = 0;
     friendExpenses.forEach((e) => {
       const payerId = e.paidBy._id ? e.paidBy._id.toString() : e.paidBy.toString();
@@ -263,7 +347,7 @@ export const calculateNetBalances = (me, friendships, expenses, settlements) => 
 /**
  * Calculates global summaries (youOwe, youGet, thisMonth spent) for the dashboard
  * by aggregating simplified friend-by-friend net outstanding balances.
- * 
+ *
  * @param {string} me - Current user ID string
  * @param {Array} expenses - All expenses involving the user
  * @param {Array} settlements - All accepted settlements for the user
@@ -276,7 +360,7 @@ export const calculateDashboardSummary = (me, expenses, settlements, monthStart)
   let thisMonth = 0;
   let youPaid = 0;
 
-  // 1️⃣ Find all unique friend IDs involved in any transactions
+  // 1 Find all unique friend IDs involved in any transactions
   const friendIds = new Set();
   expenses.forEach((e) => {
     const payerId = e.paidBy._id ? e.paidBy._id.toString() : e.paidBy.toString();
@@ -294,7 +378,7 @@ export const calculateDashboardSummary = (me, expenses, settlements, monthStart)
     if (toId !== me) friendIds.add(toId);
   });
 
-  // 2️⃣ Sum up net friend-by-friend relations
+  // 2Sum up net friend-by-friend relations
   friendIds.forEach((friendId) => {
     // Filter relevant records
     const friendExpenses = expenses.filter((e) => {
@@ -318,14 +402,14 @@ export const calculateDashboardSummary = (me, expenses, settlements, monthStart)
     }
   });
 
-  // 3️⃣ Monthly personal spending and payment totals (independent of settlements)
+  // 3 Monthly personal spending and payment totals (independent of settlements)
   expenses.forEach((expense) => {
     const payerId = expense.paidBy._id ? expense.paidBy._id.toString() : expense.paidBy.toString();
     const paidByMe = payerId === me;
     const createdAt = new Date(expense.date || expense.createdAt);
     const isThisMonth = createdAt >= monthStart;
 
-    const isSelfExpense = expense.splits.length === 1 && 
+    const isSelfExpense = expense.splits.length === 1 &&
       (expense.splits[0].user._id ? expense.splits[0].user._id.toString() : expense.splits[0].user.toString()) === me;
 
     const mySplit = expense.splits.find((s) => {
@@ -367,94 +451,147 @@ export const calculateDashboardSummary = (me, expenses, settlements, monthStart)
 /**
  * Implements Chronological First-In, First-Out (FIFO) allocation of accepted settlements
  * to individual accepted expense splits.
- * 
+ *
  * @param {string} me - Current user ID string
  * @param {string} friendId - Target friend ID string
  * @param {Array} expenses - All expenses between me and this friend
  * @param {Array} settlements - All accepted settlements between me and this friend
  * @returns {Object} - Mapping of { expenseId: { paidAmount, remainingAmount, status } }
  */
+
 export const allocateSettlementsFIFO = (me, friendId, expenses, settlements) => {
-  // Filter out orphan/deleted-expense settlements to align FIFO with symmetric ledger balances
   const activeSettlements = filterActiveSettlements(settlements, expenses);
 
-  // 1️⃣ Separate accepted active settlements by direction
-  let settledToMePool = 0; // Settlements friend paid me (covers their debt)
-  let settledToFriendPool = 0; // Settlements I paid friend (covers my debt)
+  // Legacy settlements still need FIFO allocation.
+  let legacySettledToMePool = 0;
+  let legacySettledToFriendPool = 0;
 
-  activeSettlements.forEach((s) => {
-    if (s.status !== "accepted") return;
-    const fromId = s.from._id ? s.from._id.toString() : s.from.toString();
-    const toId = s.to._id ? s.to._id.toString() : s.to.toString();
+  // New settlements have exact per-expense allocations.
+  const settledToMeByExpense = new Map();
+  const settledToFriendByExpense = new Map();
 
-    if (fromId === friendId && toId === me) {
-      settledToMePool += s.amount;
-    } else if (fromId === me && toId === friendId) {
-      settledToFriendPool += s.amount;
+  activeSettlements.forEach((settlement) => {
+    const fromId = getId(settlement.from);
+    const toId = getId(settlement.to);
+
+    const friendPaidMe = fromId === friendId && toId === me;
+    const iPaidFriend = fromId === me && toId === friendId;
+
+    if (!friendPaidMe && !iPaidFriend) return;
+
+    const hasExplicitAllocations =
+      Array.isArray(settlement.allocations) &&
+      settlement.allocations.length > 0;
+
+    if (hasExplicitAllocations) {
+      settlement.allocations.forEach((allocation) => {
+        const expenseId = getId(allocation.expense);
+        const amount = roundCurrency(Number(allocation.amount));
+
+        if (!expenseId || amount <= 0) return;
+
+        const targetMap = friendPaidMe
+          ? settledToMeByExpense
+          : settledToFriendByExpense;
+
+        targetMap.set(
+          expenseId,
+          roundCurrency((targetMap.get(expenseId) || 0) + amount)
+        );
+      });
+    } else {
+      // Backward compatibility: old settlements have no exact allocations.
+      if (friendPaidMe) {
+        legacySettledToMePool += settlement.amount;
+      } else {
+        legacySettledToFriendPool += settlement.amount;
+      }
     }
   });
 
-  // 2️⃣ Sort expenses chronologically (oldest first)
+  // Oldest expenses are settled first for legacy settlements.
   const sortedExpenses = [...expenses].sort((a, b) => {
     const timeA = new Date(a.date || a.createdAt).getTime();
     const timeB = new Date(b.date || b.createdAt).getTime();
     return timeA - timeB;
   });
 
-  const allocationMap = {}; // { expenseId: { paidAmount, remainingAmount, status } }
-
-  // 3️⃣ Allocate payments chronologically
+  const allocationMap = {};
   sortedExpenses.forEach((expense) => {
-    const expenseId = expense._id.toString();
-    const payerId = expense.paidBy._id ? expense.paidBy._id.toString() : expense.paidBy.toString();
+    const expenseId = getId(expense._id);
+    const payerId = getId(expense.paidBy);
     const paidByMe = payerId === me;
-
-    // Find the participant's split
     const targetUserId = paidByMe ? friendId : me;
-    const split = expense.splits.find((s) => {
-      const uid = s.user._id ? s.user._id.toString() : s.user.toString();
-      return uid === targetUserId;
-    });
+
+    const split = expense.splits.find(
+      (item) => getId(item.user) === targetUserId
+    );
 
     if (!split) {
-      allocationMap[expenseId] = { paidAmount: 0, remainingAmount: 0, status: "none" };
+      allocationMap[expenseId] = {
+        paidAmount: 0,
+        remainingAmount: 0,
+        status: "none",
+      };
       return;
     }
 
     if (split.status === "rejected") {
-      allocationMap[expenseId] = { paidAmount: 0, remainingAmount: split.amount, status: "rejected" };
+      allocationMap[expenseId] = {
+        paidAmount: 0,
+        remainingAmount: split.amount,
+        status: "rejected",
+      };
       return;
     }
 
     if (split.status === "pending") {
-      allocationMap[expenseId] = { paidAmount: 0, remainingAmount: split.amount, status: "pending" };
+      allocationMap[expenseId] = {
+        paidAmount: 0,
+        remainingAmount: split.amount,
+        status: "pending",
+      };
       return;
     }
 
-    // Status is accepted — allocate settlement funds
-    const originalDebt = split.amount;
-    let paidAmount = 0;
+    const originalDebt = roundCurrency(Number(split.amount));
+
+    // Explicit allocation for this expense and direction.
+    const explicitMap = paidByMe
+      ? settledToMeByExpense
+      : settledToFriendByExpense;
+
+    const explicitPaid = Math.min(
+      originalDebt,
+      explicitMap.get(expenseId) || 0
+    );
+
+    // Legacy FIFO allocation applies only to the remaining debt.
+    const legacyPool = paidByMe
+      ? legacySettledToMePool
+      : legacySettledToFriendPool;
+
+    const legacyPaid = Math.min(
+      roundCurrency(originalDebt - explicitPaid),
+      legacyPool
+    );
 
     if (paidByMe) {
-      // Friend owes me. Allocate settledToMePool
-      if (settledToMePool > 0) {
-        paidAmount = Math.min(originalDebt, settledToMePool);
-        settledToMePool -= paidAmount;
-      }
+      legacySettledToMePool = roundCurrency(
+        legacySettledToMePool - legacyPaid
+      );
     } else {
-      // I owe friend. Allocate settledToFriendPool
-      if (settledToFriendPool > 0) {
-        paidAmount = Math.min(originalDebt, settledToFriendPool);
-        settledToFriendPool -= paidAmount;
-      }
+      legacySettledToFriendPool = roundCurrency(
+        legacySettledToFriendPool - legacyPaid
+      );
     }
 
-    // Keep high-precision rounding
-    paidAmount = Number(paidAmount.toFixed(2));
-    const remainingAmount = Number((originalDebt - paidAmount).toFixed(2));
+    const paidAmount = roundCurrency(explicitPaid + legacyPaid);
+    const remainingAmount = roundCurrency(originalDebt - paidAmount);
 
     let status = "open";
-    if (remainingAmount === 0) {
+
+    if (remainingAmount <= 0) {
       status = "settled";
     } else if (paidAmount > 0) {
       status = "partially_settled";
@@ -462,7 +599,7 @@ export const allocateSettlementsFIFO = (me, friendId, expenses, settlements) => 
 
     allocationMap[expenseId] = {
       paidAmount,
-      remainingAmount,
+      remainingAmount: Math.max(0, remainingAmount),
       status,
     };
   });
@@ -470,31 +607,32 @@ export const allocateSettlementsFIFO = (me, friendId, expenses, settlements) => 
   return allocationMap;
 };
 
+
 /**
  * Derives the comprehensive status for an expense based on the user's perspective,
  * split approvals, and settlement states.
- * 
+ *
  * @param {string} me - Current user ID string
  * @param {Object} expense - The expense object (populated splits.user and paidBy)
  * @param {Set<string>} settledFriendIds - Set of friend IDs who have accepted settlements with me for this expense
  * @returns {Object} - { status, acceptedCount, totalFriends, settledFriends }
  */
-export const deriveExpenseStatus = (me, expense, settledFriendIds = new Set()) => {
-  const payerId = expense.paidBy._id ? expense.paidBy._id.toString() : expense.paidBy.toString();
+
+export const deriveExpenseStatus = (me, expense, allocationsByFriend = {}) => {
+  const payerId = getId(expense.paidBy);
   const paidByMe = payerId === me;
 
-  // Resolve user helper
-  const getUid = (s) => {
-    if (!s || !s.user) return null;
-    return s.user._id ? s.user._id.toString() : s.user.toString();
-  };
+  const getUid = (split) => getId(split.user);
 
-  // Find all splits excluding the payer
-  const friendSplits = expense.splits.filter((s) => getUid(s) !== payerId);
+  const friendSplits = expense.splits.filter(
+    (split) => getUid(split) !== payerId
+  );
+
   const totalFriends = friendSplits.length;
 
-  // Is this a self-expense?
-  const isSelfExpense = expense.splits.length === 1 && getUid(expense.splits[0]) === payerId;
+  const isSelfExpense =
+    expense.splits.length === 1 &&
+    getUid(expense.splits[0]) === payerId;
 
   if (isSelfExpense) {
     return {
@@ -505,10 +643,19 @@ export const deriveExpenseStatus = (me, expense, settledFriendIds = new Set()) =
     };
   }
 
-  // Check split approval states
-  const hasPending = friendSplits.some((s) => s.status === "pending");
-  const hasRejected = friendSplits.some((s) => s.status === "rejected");
-  const acceptedCount = friendSplits.filter((s) => s.status === "accepted").length;
+  const hasPending = friendSplits.some(
+    (split) => split.status === "pending"
+  );
+
+  const hasRejected = friendSplits.some(
+    (split) => split.status === "rejected"
+  );
+
+  const acceptedSplits = friendSplits.filter(
+    (split) => split.status === "accepted"
+  );
+
+  const acceptedCount = acceptedSplits.length;
 
   if (hasPending) {
     return {
@@ -528,38 +675,68 @@ export const deriveExpenseStatus = (me, expense, settledFriendIds = new Set()) =
     };
   }
 
-  // All splits are accepted! Now check settlement state.
-  // Count how many friends have settled their splits with the payer.
   let settledFriends = 0;
-  friendSplits.forEach((s) => {
-    const fid = getUid(s);
-    if (paidByMe) {
-      if (settledFriendIds.has(fid)) {
-        settledFriends++;
-      }
-    } else {
-      if (settledFriendIds.has(payerId)) {
-        settledFriends++;
+  let hasAnyPayment = false;
+
+
+  if (paidByMe) {
+    acceptedSplits.forEach((split) => {
+      const friendId = getUid(split);
+      const allocation = allocationsByFriend[friendId];
+
+      const paidAmount = Math.min(
+        Number(split.amount) || 0,
+        Number(allocation?.paidAmount) || 0
+      );
+
+      const remainingAmount = roundCurrency(
+        Number(split.amount) - paidAmount
+      );
+
+      if (paidAmount > 0) hasAnyPayment = true;
+      if (remainingAmount <= 0) settledFriends++;
+    });
+  } else {
+    const mySplit = expense.splits.find((split) => getUid(split) === me);
+    const myAllocation = allocationsByFriend[me];
+
+    if (mySplit?.status === "accepted") {
+      const myAmount = Number(mySplit.amount) || 0;
+      const paidAmount = Math.min(
+        myAmount,
+        Number(myAllocation?.paidAmount) || 0
+      );
+
+      if (paidAmount > 0) hasAnyPayment = true;
+      if (roundCurrency(myAmount - paidAmount) <= 0) {
+        settledFriends = 1;
       }
     }
-  });
+  }
 
-  let status;
+  let status = "open";
+
   if (paidByMe) {
-    if (settledFriends === 0) {
-      status = "open";
-    } else if (settledFriends < totalFriends) {
-      status = "partially_settled";
-    } else {
+    if (settledFriends === acceptedCount) {
       status = "settled";
+    } else if (hasAnyPayment) {
+      status = "partially_settled";
     }
   } else {
-    // Non-payer perspective: either I settled my share with the payer, or it's still open
-    const mySettled = settledFriendIds.has(payerId);
-    if (mySettled) {
-      status = "settled";
-    } else {
-      status = "open";
+    const mySplit = expense.splits.find((split) => getUid(split) === me);
+
+    if (mySplit?.status === "accepted") {
+      const myAmount = Number(mySplit.amount) || 0;
+      const paidAmount = Math.min(
+        myAmount,
+        Number(allocationsByFriend[me]?.paidAmount) || 0
+      );
+
+      if (roundCurrency(myAmount - paidAmount) <= 0) {
+        status = "settled";
+      } else if (paidAmount > 0) {
+        status = "partially_settled";
+      }
     }
   }
 
@@ -570,4 +747,3 @@ export const deriveExpenseStatus = (me, expense, settledFriendIds = new Set()) =
     settledFriends,
   };
 };
-

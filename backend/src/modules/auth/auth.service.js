@@ -2,6 +2,7 @@ import bcrypt from "bcrypt";
 import User from "../../models/User.model.js";
 import { sendVerificationEmail, sendPasswordResetEmail } from "../../utils/email.utils.js";
 import { createVerificationTokenPair, hashToken } from "./auth.utils.js";
+import { ApiError } from "../../utils/ApiError.js";
 
 /**
  * Creates a new user in the database and sends a verification email.
@@ -14,9 +15,10 @@ export const createUser = async ({ name, username, email, password }) => {
   });
 
   if (userExist) {
-    const error = new Error("Registration failed. Please check your details and try again.");
-    error.status = 400;
-    throw error;
+    throw new ApiError(
+      400,
+      "Registration failed. User already exists with the provided email or username.",
+    );
   }
 
   const hashedPassword = await bcrypt.hash(password, 10);
@@ -52,22 +54,19 @@ export const authenticateUser = async ({ emailOrUsername, password }) => {
   });
 
   if (!user) {
-    const error = new Error("Invalid credentials");
-    error.status = 401;
-    throw error;
+    throw new ApiError(401, "Invalid credentials");
   }
 
   const isMatch = await bcrypt.compare(password, user.password);
   if (!isMatch) {
-    const error = new Error("Invalid credentials");
-    error.status = 401;
-    throw error;
+    throw new ApiError(401, "Invalid credentials");
   }
 
   if (!user.isVerified) {
-    const error = new Error("Please verify your email before logging in. Check your inbox or request a new verification link.");
-    error.status = 403;
-    throw error;
+    throw new ApiError(
+      403,
+      "Please verify your email before logging in. Check your inbox or request a new verification link.",
+    );
   }
 
   return user;
@@ -79,9 +78,7 @@ export const authenticateUser = async ({ emailOrUsername, password }) => {
 export const getUserById = async (userId) => {
   const user = await User.findById(userId).select("_id name username email isProfileComplete avatar");
   if (!user) {
-    const error = new Error("User not found");
-    error.status = 401;
-    throw error;
+    throw new ApiError(401, "User not found");
   }
   return user;
 };
@@ -98,9 +95,10 @@ export const verifyEmailToken = async (rawToken) => {
   }).select("+verificationToken +verificationTokenExpiry");
 
   if (!user) {
-    const error = new Error("Invalid or expired verification link. Please request a new one.");
-    error.status = 400;
-    throw error;
+    throw new ApiError(
+      400,
+      "Invalid or expired verification link. Please request a new one.",
+    );
   }
 
   user.isVerified = true;
@@ -166,9 +164,10 @@ export const resetUserPassword = async (rawToken, newPassword) => {
   }).select("+resetPasswordToken +resetPasswordExpiry");
 
   if (!user) {
-    const error = new Error("Invalid or expired password reset link. Please request a new one.");
-    error.status = 400;
-    throw error;
+    throw new ApiError(
+      400,
+      "Invalid or expired password reset link. Please request a new one.",
+    );
   }
 
   user.password = await bcrypt.hash(newPassword, 10);

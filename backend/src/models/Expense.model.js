@@ -1,4 +1,4 @@
-import mongoose from "mongoose";
+﻿import mongoose from "mongoose";
 
 const splitSchema=new mongoose.Schema({
     user:{
@@ -16,7 +16,7 @@ const splitSchema=new mongoose.Schema({
       enum: ["pending", "accepted", "rejected"],
       default: "pending",
     },
-    
+
 
 },{_id:false});
 
@@ -31,6 +31,11 @@ const expenseSchema = new mongoose.Schema(
     totalAmount: {
       type: Number,
       required: true,
+      min: 0,
+    },
+    settlementLockVersion: {
+      type: Number,
+      default: 0,
       min: 0,
     },
 
@@ -62,11 +67,10 @@ const expenseSchema = new mongoose.Schema(
       ref: "Group",
       default: null,
     }
-
   },
   {
     timestamps: true, // adds createdAt & updatedAt
-  }
+  },
 );
 
 

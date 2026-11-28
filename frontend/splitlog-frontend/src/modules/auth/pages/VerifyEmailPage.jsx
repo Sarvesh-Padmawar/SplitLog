@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { CheckCircle, XCircle, Loader, RefreshCw } from "lucide-react";
 import AuthLayout from "../components/AuthLayout";
@@ -15,37 +15,41 @@ export default function VerifyEmailPage() {
   const [resendLoading, setResendLoading] = useState(false);
   const [resendMsg, setResendMsg] = useState("");
 
+
+  const verificationStarted = useRef(false);
+
   useEffect(() => {
-    let isMounted = true;
-    const token = searchParams.get("token");
+  const token = searchParams.get("token");
 
-    if (!token) {
+  if (!token) {
+    setStatus("error");
+    setMessage("No verification token found in the URL.");
+    return;
+  }
+
+  if (verificationStarted.current) {
+    return;
+  }
+
+  verificationStarted.current = true;
+
+  const verify = async () => {
+    try {
+      const data = await authApi.verifyEmail(token);
+
+      setStatus("success");
+      setMessage(data.message || "Email verified successfully!");
+    } catch (err) {
       setStatus("error");
-      setMessage("No verification token found in the URL.");
-      return;
+      setMessage(
+        err.response?.data?.message ||
+          "Invalid or expired verification link."
+      );
     }
+  };
 
-    const verify = async () => {
-      try {
-        const data = await authApi.verifyEmail(token);
-        if (isMounted) {
-          setStatus("success");
-          setMessage(data.message || "Email verified successfully!");
-        }
-      } catch (err) {
-        if (isMounted) {
-          setStatus("error");
-          setMessage(err.response?.data?.message || "Invalid or expired verification link.");
-        }
-      }
-    };
-
-    verify();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [searchParams]);
+  verify();
+}, [searchParams]);
 
   const handleResend = async (e) => {
     e.preventDefault();

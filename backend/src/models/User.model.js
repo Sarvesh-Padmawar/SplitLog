@@ -1,4 +1,4 @@
-import mongoose from "mongoose";
+﻿import mongoose from "mongoose";
 
 const userSchema = new mongoose.Schema(
   {
@@ -41,7 +41,11 @@ const userSchema = new mongoose.Schema(
       enum: ["local", "google"],
       default: "local",
     },
-
+    dashboardSummaryVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     // ── Email Verification ──────────────────────────────────────────────────
     // Flag set to true only after the user clicks the verification link.
     isVerified: {
@@ -60,7 +64,6 @@ const userSchema = new mongoose.Schema(
       type: Date,
       select: false,
     },
-
     // ── Password Reset ──────────────────────────────────────────────────────
     // SHA-256 hash of the raw token sent in the password reset email.
     resetPasswordToken: {
@@ -72,7 +75,6 @@ const userSchema = new mongoose.Schema(
       type: Date,
       select: false,
     },
-    
     // ── Avatar (Cloudinary Upload) ───────────────────────────────────────────
     avatar: {
       url: {
@@ -90,4 +92,4 @@ const userSchema = new mongoose.Schema(
 
 const User = mongoose.model("User", userSchema);
 
-export default User;
+export default User;

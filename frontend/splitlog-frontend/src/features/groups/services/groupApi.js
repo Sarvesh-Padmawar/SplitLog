@@ -34,12 +34,12 @@ export const groupApi = {
   },
 
   /**
-   * Add a member to a group by their user ID.
+   * Add a member to a group by their username.
    * POST /api/groups/:groupId/members
-   * Body: { userId }
+   * Body: { username }
    */
-  addMember: async (groupId, userId) => {
-    const response = await api.post(`/groups/${groupId}/members`, { userId });
+  addMember: async (groupId, username) => {
+    const response = await api.post(`/groups/${groupId}/members`, { username });
     return response.data;
   },
 

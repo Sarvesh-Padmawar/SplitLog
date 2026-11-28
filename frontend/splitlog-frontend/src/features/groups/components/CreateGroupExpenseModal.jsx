@@ -37,6 +37,7 @@ export default function CreateGroupExpenseModal({ open, onClose, onSubmit, membe
   // Initialize selected members to everyone in the group
   useEffect(() => {
     if (open && members.length > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDescription("");
       setTotalAmount("");
       setCategory("other");

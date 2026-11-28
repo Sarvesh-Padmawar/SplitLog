@@ -1,5 +1,6 @@
 import { OAuth2Client } from "google-auth-library";
 import User from "../../models/User.model.js";
+import { ApiError } from "../../utils/ApiError.js";
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
@@ -56,22 +57,16 @@ export const completeUserProfile = async (userId, username) => {
   const user = await User.findById(userId);
 
   if (!user) {
-    const error = new Error("User not found.");
-    error.status = 404;
-    throw error;
+    throw new ApiError(404, "User not found.");
   }
 
   if (user.isProfileComplete) {
-    const error = new Error("Profile is already complete.");
-    error.status = 400;
-    throw error;
+    throw new ApiError(400, "Profile is already complete.");
   }
 
   const existingUser = await User.findOne({ username: username.toLowerCase() });
   if (existingUser) {
-    const error = new Error("Username is already taken.");
-    error.status = 400;
-    throw error;
+    throw new ApiError(400, "Username is already taken.");
   }
 
   user.username = username.toLowerCase();

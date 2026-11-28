@@ -21,6 +21,7 @@ export default function CreateGroupModal({ open, onClose, onSubmit, loading }) {
   // Reset form when modal is opened/closed
   useEffect(() => {
     if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setName("");
       setDescription("");
       setValidationError("");
