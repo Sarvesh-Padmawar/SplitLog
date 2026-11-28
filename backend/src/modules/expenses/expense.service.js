@@ -10,6 +10,7 @@ import {
   incrementGroupBalanceVersion,
   logGroupBalanceInvalidation,
 } from "../../utils/groupBalanceVersion.js";
+import { ApiError } from "../../utils/ApiError.js";
 
 const getAcceptedGroupSplitSignature = (paidBy, splits) =>
   JSON.stringify([
@@ -36,9 +37,7 @@ export const createExpense = async ({
   date,
 }) => {
   if (!totalAmount || totalAmount <= 0) {
-    const error = new Error("Invalid total amount");
-    error.status = 400;
-    throw error;
+    throw new ApiError(400, "Invalid total amount");
   }
 
   let finalSplits = [];
@@ -128,9 +127,7 @@ export const createExpense = async ({
  */
 export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
   if (!["accepted", "rejected"].includes(status)) {
-    const error = new Error("Status must be either accepted or rejected");
-    error.status = 400;
-    throw error;
+    throw new ApiError(400, "Status must be either accepted or rejected");
   }
 
   const session = await mongoose.startSession();
@@ -165,9 +162,7 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
         const existingExpense = await Expense.findById(expenseId).session(session);
 
         if (!existingExpense) {
-          const error = new Error("Expense not found");
-          error.status = 404;
-          throw error;
+          throw new ApiError(404, "Expense not found");
         }
 
         const splitExists = existingExpense.splits.some(
@@ -175,18 +170,14 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
         );
 
         if (!splitExists) {
-          const error = new Error("You are not part of this expense");
-          error.status = 403;
-          throw error;
+          throw new ApiError(403, "You are not part of this expense");
         }
 
         const split = existingExpense.splits.find(
           (s) => s.user.toString() === userId.toString()
         );
 
-        const error = new Error(`Split already ${split.status}`);
-        error.status = 400;
-        throw error;
+        throw new ApiError(400, `Split already ${split.status}`);
       }
 
       const participants = [
@@ -266,9 +257,7 @@ export const updateExpense = async ({
   date,
 }) => {
   if (!totalAmount || totalAmount <= 0) {
-    const error = new Error("Invalid total amount");
-    error.status = 400;
-    throw error;
+    throw new ApiError(400, "Invalid total amount");
   }
 
   const session = await mongoose.startSession();
@@ -282,17 +271,13 @@ export const updateExpense = async ({
       const expense = await Expense.findById(expenseId).session(session);
 
       if (!expense) {
-        const error = new Error("Expense not found");
-        error.status = 404;
-        throw error;
+        throw new ApiError(404, "Expense not found");
       }
 
       const paidBy = expense.paidBy.toString();
 
       if (paidBy !== userId.toString()) {
-        const error = new Error("Only the payer can edit this expense");
-        error.status = 403;
-        throw error;
+        throw new ApiError(403, "Only the payer can edit this expense");
       }
 
       // Acquire a write lock to coordinate with settlement creation.
@@ -322,11 +307,10 @@ export const updateExpense = async ({
       }).session(session);
 
       if (hasSettlement) {
-        const error = new Error(
+        throw new ApiError(
+          409,
           "Cannot edit expense after a settlement has been made"
         );
-        error.status = 409;
-        throw error;
       }
 
       let finalSplits = [];
@@ -343,9 +327,7 @@ export const updateExpense = async ({
         }).session(session);
 
         if (!group) {
-          const error = new Error("Group not found or has been deleted");
-          error.status = 404;
-          throw error;
+          throw new ApiError(404, "Group not found or has been deleted");
         }
 
         const editorInGroup = group.members.some(
@@ -353,11 +335,10 @@ export const updateExpense = async ({
         );
 
         if (!editorInGroup) {
-          const error = new Error(
+          throw new ApiError(
+            403,
             "Access denied. You are not a member of this group"
           );
-          error.status = 403;
-          throw error;
         }
 
         for (const split of splits) {
@@ -366,11 +347,10 @@ export const updateExpense = async ({
           );
 
           if (!splitUserInGroup) {
-            const error = new Error(
+            throw new ApiError(
+              400,
               `Split user ${split.user} is not a member of this group`
             );
-            error.status = 400;
-            throw error;
           }
         }
 
@@ -385,11 +365,10 @@ export const updateExpense = async ({
           );
 
           if (Math.abs(splitSum - totalAmount) > 0.01) {
-            const error = new Error(
+            throw new ApiError(
+              400,
               `Sum of splits (₹${splitSum.toFixed(2)}) must equal total amount (₹${totalAmount.toFixed(2)})`
             );
-            error.status = 400;
-            throw error;
           }
 
           finalSplits = splits.map((s) => {
@@ -412,9 +391,7 @@ export const updateExpense = async ({
           );
 
           if (payerShare < 0) {
-            const error = new Error("Split amount exceeds total amount");
-            error.status = 400;
-            throw error;
+            throw new ApiError(400, "Split amount exceeds total amount");
           }
 
           finalSplits = splits.map((s) => ({
@@ -570,17 +547,13 @@ export const removeExpense = async ({ userId, expenseId }) => {
       const expense = await Expense.findById(expenseId).session(session);
 
       if (!expense) {
-        const error = new Error("Expense not found");
-        error.status = 404;
-        throw error;
+        throw new ApiError(404, "Expense not found");
       }
 
       const paidBy = expense.paidBy.toString();
 
       if (paidBy !== userId.toString()) {
-        const error = new Error("Only the payer can delete this expense");
-        error.status = 403;
-        throw error;
+        throw new ApiError(403, "Only the payer can delete this expense");
       }
       // Acquire a write lock to coordinate with settlement creation.
       await Expense.updateOne(
@@ -600,9 +573,7 @@ export const removeExpense = async ({ userId, expenseId }) => {
         }).session(session);
 
         if (!group) {
-          const error = new Error("Group not found or has been deleted");
-          error.status = 404;
-          throw error;
+          throw new ApiError(404, "Group not found or has been deleted");
         }
 
         const isMember = group.members.some(
@@ -610,11 +581,10 @@ export const removeExpense = async ({ userId, expenseId }) => {
         );
 
         if (!isMember) {
-          const error = new Error(
+          throw new ApiError(
+            403,
             "Access denied. You are not a member of this group"
           );
-          error.status = 403;
-          throw error;
         }
       }
 
@@ -629,11 +599,10 @@ export const removeExpense = async ({ userId, expenseId }) => {
       }).session(session);
 
       if (hasSettlement) {
-        const error = new Error(
+        throw new ApiError(
+          409,
           "Cannot delete expense after a settlement has been made"
         );
-        error.status = 409;
-        throw error;
       }
 
       // Capture participants before deletion.
@@ -649,9 +618,7 @@ export const removeExpense = async ({ userId, expenseId }) => {
       );
 
       if (deleteResult.deletedCount !== 1) {
-        const error = new Error("Expense could not be deleted");
-        error.status = 409;
-        throw error;
+        throw new ApiError(409, "Expense could not be deleted");
       }
 
       // Remove references from all settlements.
@@ -747,9 +714,7 @@ export const fetchExpenseDetails = async ({ userId, expenseId }) => {
     .populate("group", "name _id");
 
   if (!expense) {
-    const error = new Error("Expense not found");
-    error.status = 404;
-    throw error;
+    throw new ApiError(404, "Expense not found");
   }
 
   const me = userId.toString();
@@ -761,9 +726,7 @@ export const fetchExpenseDetails = async ({ userId, expenseId }) => {
     expense.splits.some((s) => s.user._id.toString() === me);
 
   if (!involved) {
-    const error = new Error("Access denied");
-    error.status = 403;
-    throw error;
+    throw new ApiError(403, "Access denied");
   }
 
   const paidByMe = payerId === me;
