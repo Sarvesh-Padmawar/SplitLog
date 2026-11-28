@@ -17,7 +17,7 @@ export const createUser = async ({ name, username, email, password }) => {
   if (userExist) {
     throw new ApiError(
       400,
-      "Registration failed. User allready exists with the provided email or username.",
+      "Registration failed. User already exists with the provided email or username.",
     );
   }
 
