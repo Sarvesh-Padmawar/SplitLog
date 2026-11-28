@@ -14,7 +14,7 @@ export const errorHandler = (err, req, res, next) => {
   // If the error is not an instance of our custom ApiError,
   // we need to convert it into one for a standardized response.
   if (!(error instanceof ApiError)) {
-    const statusCode = error.statusCode || error instanceof Error ? 400 : 500;
+    const statusCode = error.statusCode || 500;
     const message = error.message || "Something went wrong";
     error = new ApiError(statusCode, message, error?.errors || [], err.stack);
   }
