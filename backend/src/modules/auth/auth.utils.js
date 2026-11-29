@@ -26,6 +26,20 @@ export const hashToken = (rawToken) => {
   return crypto.createHash("sha256").update(rawToken).digest("hex");
 };
 
+export const getAuthCookieOptions = (maxAge) => {
+  const sameSite = (process.env.COOKIE_SAME_SITE || "lax").toLowerCase();
+  if (!["lax", "strict", "none"].includes(sameSite)) {
+    throw new Error("COOKIE_SAME_SITE must be lax, strict, or none.");
+  }
+
+  return {
+    maxAge,
+    httpOnly: true,
+    sameSite,
+    secure: process.env.NODE_ENV === "production" || sameSite === "none",
+  };
+};
+
 /**
  * Generates a JWT for the user and sets it as an HTTP-only cookie.
  */
@@ -36,12 +50,7 @@ export const generateToken = (userId, res) => {
     { expiresIn: "7d" }
   );
 
-  res.cookie("jwt", token, {
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-  });
+  res.cookie("jwt", token, getAuthCookieOptions(7 * 24 * 60 * 60 * 1000));
 
   return token;
 };
