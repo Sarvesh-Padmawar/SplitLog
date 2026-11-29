@@ -10,6 +10,26 @@ const objectId = (value, helpers) => {
   return value;
 };
 
+const rupeeAmount = (allowZero = false) => {
+  const pattern = /^\d+(?:\.\d{1,2})?$/;
+  const isAllowed = (value) =>
+    pattern.test(String(value)) &&
+    (allowZero ? Number(value) >= 0 : Number(value) > 0);
+
+  return Joi.alternatives().try(
+    Joi.string()
+      .pattern(pattern)
+      .custom((value, helpers) =>
+        isAllowed(value) ? value : helpers.error("any.invalid"),
+      ),
+    Joi.number()
+      .strict()
+      .custom((value, helpers) =>
+        isAllowed(value) ? value : helpers.error("any.invalid"),
+      ),
+  );
+};
+
 /**
  * Validates inputs for creating a new group.
  */
@@ -80,10 +100,11 @@ export const validateAddMember = (data) => {
  */
 export const validateCreateGroupExpense = (data) => {
   const schema = Joi.object({
-    totalAmount: Joi.number().positive().required().messages({
+    totalAmount: rupeeAmount().required().messages({
       "number.base": "Total amount must be a number",
       "number.positive": "Total amount must be greater than zero",
       "any.required": "Total amount is required",
+      "any.invalid": "Total amount must be positive with no more than two decimal places",
     }),
     description: Joi.string().trim().required().messages({
       "string.empty": "Description is required",
@@ -92,16 +113,18 @@ export const validateCreateGroupExpense = (data) => {
     category: Joi.string().trim().lowercase().valid("food", "travel", "rent", "shopping", "other").default("other").messages({
       "any.only": "Invalid category. Must be one of: food, travel, rent, shopping, other",
     }),
+    clientRequestId: Joi.string().trim().min(1).max(128),
     splits: Joi.array().items(
       Joi.object({
         user: Joi.string().custom(objectId).required().messages({
           "string.empty": "Split user ID is required",
           "any.required": "Split user ID is required",
         }),
-        amount: Joi.number().positive().required().messages({
+        amount: rupeeAmount(true).required().messages({
           "number.base": "Split amount must be a number",
           "number.positive": "Split amount must be greater than zero",
           "any.required": "Split amount is required",
+          "any.invalid": "Split amount must be non-negative with no more than two decimal places",
         }),
       })
     ).min(1).required().messages({
