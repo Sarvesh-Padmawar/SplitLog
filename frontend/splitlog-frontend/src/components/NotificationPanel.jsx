@@ -75,7 +75,6 @@ export default function NotificationPanel() {
     try {
       setActionLoadingId(notification._id);
       await api.patch(`/expenses/${expenseId}/respond`, { status });
-      await api.patch(`/notifications/${notification._id}/read`);
 
       // Update local state
       setNotifications((prev) =>

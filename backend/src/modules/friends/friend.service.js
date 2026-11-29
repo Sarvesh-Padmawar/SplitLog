@@ -4,6 +4,7 @@ import FriendRequest from "../../models/FriendRequest.model.js";
 import Friendship from "../../models/Friendship.model.js";
 import Notification from "../../models/Notification.model.js";
 import { socketManager } from "../../socket/socketManager.js";
+import { emitNotificationCreated } from "../notifications/notification.delivery.js";
 import {
   getPaginationParams,
   buildPaginationMeta,
@@ -60,9 +61,12 @@ export const initiateFriendRequest = async ({ fromUserId, toUserId }) => {
   }
 
   const session = await mongoose.startSession();
+  const notificationsToEmit = [];
   try {
     let request;
     await session.withTransaction(async () => {
+      notificationsToEmit.length = 0;
+
       // Check if already friends
       const alreadyFriends = await Friendship.findOne({
         $or: [
@@ -104,10 +108,13 @@ export const initiateFriendRequest = async ({ fromUserId, toUserId }) => {
           message: `${sender?.name || "Someone"} sent you a friend request.`,
         });
         await notification.save({ session });
+        notificationsToEmit.push(notification);
       } catch (notifErr) {
         console.error("Failed to send friend request notification:", notifErr.message);
       }
     });
+
+    await Promise.all(notificationsToEmit.map(emitNotificationCreated));
 
     // Emit real-time socket event (after transaction committed)
     if (request) {
@@ -156,10 +163,13 @@ export const fetchPendingInvitations = async ({ userId, queryParams }) => {
  */
 export const approveFriendship = async ({ userId, requestId }) => {
   const session = await mongoose.startSession();
+  const notificationsToEmit = [];
   try {
     let friendship;
     let requestFromId;
     await session.withTransaction(async () => {
+      notificationsToEmit.length = 0;
+
       const request = await FriendRequest.findOne({
         _id: requestId,
         to: userId,
@@ -192,10 +202,13 @@ export const approveFriendship = async ({ userId, requestId }) => {
           message: `${accepter?.name || "Someone"} accepted your friend request.`,
         });
         await notification.save({ session });
+        notificationsToEmit.push(notification);
       } catch (notifErr) {
         console.error("Failed to send friend request acceptance notification:", notifErr.message);
       }
     });
+
+    await Promise.all(notificationsToEmit.map(emitNotificationCreated));
 
     // Emit real-time socket events to both users
     if (friendship && requestFromId) {
@@ -214,8 +227,11 @@ export const approveFriendship = async ({ userId, requestId }) => {
  */
 export const declineFriendship = async ({ userId, requestId }) => {
   const session = await mongoose.startSession();
+  const notificationsToEmit = [];
   try {
     await session.withTransaction(async () => {
+      notificationsToEmit.length = 0;
+
       const request = await FriendRequest.findOne({
         _id: requestId,
         to: userId,
@@ -239,10 +255,13 @@ export const declineFriendship = async ({ userId, requestId }) => {
           message: `${rejecter?.name || "Someone"} rejected your friend request.`,
         });
         await notification.save({ session });
+        notificationsToEmit.push(notification);
       } catch (notifErr) {
         console.error("Failed to send friend rejection notification:", notifErr.message);
       }
     });
+
+    await Promise.all(notificationsToEmit.map(emitNotificationCreated));
 
     return { success: true };
   } finally {

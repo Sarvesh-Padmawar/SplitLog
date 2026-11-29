@@ -4,6 +4,7 @@ import User from "../../models/User.model.js";
 import { buildSplits } from "./expense.utils.js";
 import { deriveExpenseStatus } from "../../utils/balanceUtils.js";
 import { socketManager } from "../../socket/socketManager.js";
+import { emitNotificationCreated } from "../notifications/notification.delivery.js";
 import mongoose from "mongoose";
 import { incrementDashboardVersions } from "../../utils/dashboardVersion.js";
 import {
@@ -90,8 +91,8 @@ export const createExpense = async ({
 
     const notificationPromises = finalSplits
       .filter((s) => s.user.toString() !== paidBy.toString())
-      .map((s) =>
-        Notification.create({
+      .map(async (s) => {
+        const notification = await Notification.create({
           recipient: s.user,
           sender: paidBy,
           expense: expense._id,
@@ -99,8 +100,9 @@ export const createExpense = async ({
           message: `${senderName} split ₹${s.amount} with you${
             description ? ` for "${description}"` : ""
           }`,
-        })
-      );
+        });
+        await emitNotificationCreated(notification);
+      });
 
     await Promise.all(notificationPromises);
   } catch (notifErr) {
@@ -132,10 +134,13 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
 
   const session = await mongoose.startSession();
   let expense;
+  let readNotification;
   let groupBalanceVersion;
 
   try {
     await session.withTransaction(async () => {
+      readNotification = undefined;
+
       expense = await Expense.findOneAndUpdate(
         {
           _id: expenseId,
@@ -187,6 +192,17 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
 
       await incrementDashboardVersions(participants, session);
 
+      readNotification = await Notification.findOneAndUpdate(
+        {
+          recipient: userId,
+          expense: expenseId,
+          type: "split_request_pending",
+          read: false,
+        },
+        { read: true },
+        { new: true, session },
+      );
+
       if (status === "accepted" && expense.group) {
         groupBalanceVersion = await incrementGroupBalanceVersion(
           expense.group,
@@ -202,13 +218,26 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
     logGroupBalanceInvalidation(expense.group, groupBalanceVersion);
   }
 
+  if (readNotification) {
+    try {
+      socketManager.sendToUser(userId.toString(), "notification_read", {
+        notificationId: readNotification._id,
+      });
+    } catch (error) {
+      console.error(
+        "[ExpenseService] Failed to emit notification_read after split response:",
+        error,
+      );
+    }
+  }
+
   // Notification is sent after the transaction commits.
   if (status === "rejected") {
     try {
       const rejecter = await User.findById(userId).select("name");
       const rejecterName = rejecter?.name || "Someone";
 
-      await Notification.create({
+      const notification = await Notification.create({
         recipient: expense.paidBy,
         sender: userId,
         expense: expense._id,
@@ -217,6 +246,7 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
           expense.description ? ` for "${expense.description}"` : ""
         }`,
       });
+      await emitNotificationCreated(notification);
     } catch (notifErr) {
       console.error(
         "Failed to send split rejection notification:",
@@ -488,14 +518,16 @@ export const updateExpense = async ({
         existingNotification.createdAt = new Date();
 
         await existingNotification.save();
+        await emitNotificationCreated(existingNotification);
       } else {
-        await Notification.create({
+        const notification = await Notification.create({
           recipient: s.user,
           sender: userId,
           expense: updatedExpense._id,
           type: "split_request_pending",
           message,
         });
+        await emitNotificationCreated(notification);
       }
     });
 
@@ -655,16 +687,17 @@ export const removeExpense = async ({ userId, expenseId }) => {
 
     const notificationPromises = deletedExpense.splits
       .filter((s) => s.user.toString() !== userId.toString())
-      .map((s) =>
-        Notification.create({
+      .map(async (s) => {
+        const notification = await Notification.create({
           recipient: s.user,
           sender: userId,
           type: "expense_deleted",
           message: `${deleterName} deleted the expense: "${
             deletedExpense.description || "Expense"
           }"`,
-        })
-      );
+        });
+        await emitNotificationCreated(notification);
+      });
 
     await Promise.all(notificationPromises);
   } catch (notifErr) {
