@@ -12,13 +12,21 @@ import {
   logGroupBalanceInvalidation,
 } from "../../utils/groupBalanceVersion.js";
 import { ApiError } from "../../utils/ApiError.js";
+import { allocate } from "./splitEngine.js";
+import { sum, subtract } from "../../utils/money.js";
+import { paiseToRupees, rupeesToPaise } from "./expenseMoney.js";
+import {
+  assertSameExpenseRequest,
+  findExpenseByClientRequestId,
+  isDuplicateKeyError,
+} from "./expenseIdempotency.js";
 
 const getAcceptedGroupSplitSignature = (paidBy, splits) =>
   JSON.stringify([
     paidBy.toString(),
     ...splits
       .filter((split) => split.status === "accepted")
-      .map((split) => [split.user.toString(), Number(split.amount)])
+      .map((split) => [split.user.toString(), rupeesToPaise(split.amount)])
       .sort(([userA], [userB]) => userA.localeCompare(userB)),
   ]);
 /**
@@ -36,13 +44,29 @@ export const createExpense = async ({
   location,
   category,
   date,
+  clientRequestId,
 }) => {
-  if (!totalAmount || totalAmount <= 0) {
+  const totalPaise = rupeesToPaise(totalAmount);
+  if (totalPaise <= 0) {
     throw new ApiError(400, "Invalid total amount");
+  }
+  if (
+    clientRequestId !== undefined &&
+    (typeof clientRequestId !== "string" ||
+      clientRequestId.length === 0 ||
+      clientRequestId.trim() !== clientRequestId ||
+      clientRequestId.length > 128)
+  ) {
+    throw new ApiError(
+      400,
+      "clientRequestId must be a non-empty string of at most 128 characters.",
+    );
   }
 
   let finalSplits = [];
   let participants = new Set();
+  let isReplay = false;
+  let duplicateKeyError;
 
   const session = await mongoose.startSession();
 
@@ -52,10 +76,32 @@ export const createExpense = async ({
     await session.withTransaction(async () => {
       finalSplits = await buildSplits({
         paidBy,
-        totalAmount,
+        totalPaise,
         splits,
         session,
       });
+
+      if (clientRequestId) {
+        const existing = await findExpenseByClientRequestId(
+          paidBy,
+          clientRequestId,
+          session,
+        );
+        if (existing) {
+          assertSameExpenseRequest(existing, {
+            paidBy,
+            totalAmount: paiseToRupees(totalPaise),
+            splits: finalSplits,
+            description,
+            location,
+            category,
+            date,
+          });
+          expense = existing;
+          isReplay = true;
+          return;
+        }
+      }
 
       participants = new Set([
         paidBy.toString(),
@@ -65,12 +111,13 @@ export const createExpense = async ({
         [
           {
             paidBy,
-            totalAmount,
+            totalAmount: paiseToRupees(totalPaise),
             splits: finalSplits,
             description,
             location,
             category,
             date,
+            clientRequestId,
           },
         ],
         { session }
@@ -80,8 +127,39 @@ export const createExpense = async ({
 
       expense = createdExpense;
     });
+  } catch (error) {
+    if (clientRequestId && isDuplicateKeyError(error)) {
+      duplicateKeyError = error;
+    } else {
+      throw error;
+    }
   } finally {
     await session.endSession();
+  }
+
+  if (duplicateKeyError) {
+    const existing = await findExpenseByClientRequestId(
+      paidBy,
+      clientRequestId,
+    );
+    if (!existing) {
+      throw duplicateKeyError;
+    }
+    assertSameExpenseRequest(existing, {
+      paidBy,
+      totalAmount: paiseToRupees(totalPaise),
+      splits: finalSplits,
+      description,
+      location,
+      category,
+      date,
+    });
+    expense = existing;
+    isReplay = true;
+  }
+
+  if (isReplay) {
+    return expense;
   }
 
   // Notifications happen only after the financial transaction commits.
@@ -90,7 +168,11 @@ export const createExpense = async ({
     const senderName = sender?.name || "Someone";
 
     const notificationPromises = finalSplits
-      .filter((s) => s.user.toString() !== paidBy.toString())
+      .filter(
+        (s) =>
+          s.user.toString() !== paidBy.toString() &&
+          rupeesToPaise(s.amount) > 0,
+      )
       .map(async (s) => {
         const notification = await Notification.create({
           recipient: s.user,
@@ -118,6 +200,31 @@ export const createExpense = async ({
   });
 
   return expense;
+};
+
+export const previewExpenseSplit = ({
+  userId,
+  totalAmount,
+  participants,
+  strategy,
+  inputs,
+}) => {
+  if (participants[0] !== userId.toString()) {
+    throw new ApiError(400, "The payer must be the first participant.");
+  }
+
+  const totalPaise = rupeesToPaise(totalAmount);
+  const allocations = allocate({
+    totalPaise,
+    participants,
+    strategy,
+    inputs,
+  });
+
+  return allocations.map(({ userId: participantId, amountPaise }) => ({
+    userId: participantId,
+    amount: paiseToRupees(amountPaise),
+  }));
 };
 
 /**
@@ -286,7 +393,8 @@ export const updateExpense = async ({
   category,
   date,
 }) => {
-  if (!totalAmount || totalAmount <= 0) {
+  const totalPaise = rupeesToPaise(totalAmount);
+  if (totalPaise <= 0) {
     throw new ApiError(400, "Invalid total amount");
   }
 
@@ -371,84 +479,99 @@ export const updateExpense = async ({
           );
         }
 
-        for (const split of splits) {
+        const seenSplitUsers = new Set();
+        const suppliedSplits = splits.map((split) => {
+          if (!split?.user || split.amount === undefined || split.amount === null) {
+            throw new ApiError(400, "Invalid split data.");
+          }
+          const userId = split.user.toString();
+          if (seenSplitUsers.has(userId)) {
+            throw new ApiError(400, `Duplicate user in splits: ${userId}`);
+          }
+          seenSplitUsers.add(userId);
           const splitUserInGroup = group.members.some(
-            (m) => m.toString() === split.user.toString()
+            (memberId) => memberId.toString() === userId,
           );
-
           if (!splitUserInGroup) {
             throw new ApiError(
               400,
-              `Split user ${split.user} is not a member of this group`
+              `Split user ${userId} is not a member of this group`,
             );
           }
-        }
+          return {
+            user: split.user,
+            userId,
+            amountPaise: rupeesToPaise(split.amount),
+          };
+        });
 
-        const payerSplit = splits.find(
-          (s) => s.user.toString() === paidBy
+        const payerSplit = suppliedSplits.find(
+          (split) => split.userId === paidBy,
         );
+        const friendSplits = suppliedSplits.filter(
+          (split) => split.userId !== paidBy,
+        );
+        const friendTotalPaise = sum(
+          friendSplits.map((split) => split.amountPaise),
+        );
+        const payerPaise = payerSplit
+          ? payerSplit.amountPaise
+          : subtract(totalPaise, friendTotalPaise);
 
-        if (payerSplit) {
-          const splitSum = splits.reduce(
-            (sum, s) => sum + Number(s.amount),
-            0
-          );
-
-          if (Math.abs(splitSum - totalAmount) > 0.01) {
-            throw new ApiError(
-              400,
-              `Sum of splits (₹${splitSum.toFixed(2)}) must equal total amount (₹${totalAmount.toFixed(2)})`
-            );
-          }
-
-          finalSplits = splits.map((s) => {
-            const isPayer = s.user.toString() === paidBy;
-
-            return {
-              user: s.user,
-              amount: s.amount,
-              status: isPayer ? "accepted" : "pending",
-            };
-          });
-        } else {
-          const splitSum = splits.reduce(
-            (sum, s) => sum + Number(s.amount),
-            0
-          );
-
-          const payerShare = Number(
-            (totalAmount - splitSum).toFixed(2)
-          );
-
-          if (payerShare < 0) {
-            throw new ApiError(400, "Split amount exceeds total amount");
-          }
-
-          finalSplits = splits.map((s) => ({
-            user: s.user,
-            amount: s.amount,
-            status: "pending",
-          }));
-
-          if (payerShare > 0) {
-            finalSplits.push({
-              user: paidBy,
-              amount: payerShare,
-              status: "accepted",
-            });
-          }
+        if (payerPaise < 0) {
+          throw new ApiError(400, "Split amounts exceed the total amount.");
         }
+        if (
+          payerSplit &&
+          sum(suppliedSplits.map((split) => split.amountPaise)) !== totalPaise
+        ) {
+          throw new ApiError(
+            400,
+            "Split amounts must equal the total amount exactly.",
+          );
+        }
+
+        // The payer is first so any engine tie-break always favors the payer.
+        const participantIds = [
+          paidBy,
+          ...friendSplits.map((split) => split.userId),
+        ];
+        const userById = new Map([
+          [paidBy, expense.paidBy],
+          ...friendSplits.map((split) => [split.userId, split.user]),
+        ]);
+        const allocations = allocate({
+          totalPaise,
+          participants: participantIds,
+          strategy: "exact",
+          inputs: {
+            [paidBy]: payerPaise,
+            ...Object.fromEntries(
+              friendSplits.map((split) => [split.userId, split.amountPaise]),
+            ),
+          },
+        });
+        finalSplits = allocations
+          .filter(
+            ({ userId, amountPaise }) =>
+              userId !== paidBy || payerSplit || amountPaise > 0,
+          )
+          .map(({ userId, amountPaise }) => ({
+            user: userById.get(userId),
+            amount: paiseToRupees(amountPaise),
+            status: userId === paidBy ? "accepted" : "pending",
+          }));
       } else {
         // Personal expense validation uses the same transaction.
         finalSplits = await buildSplits({
           paidBy,
-          totalAmount,
+          totalPaise,
           splits,
           session,
         });
       }
 
-      expense.totalAmount = totalAmount;
+      expense.totalAmount = paiseToRupees(totalPaise);
       expense.splits = finalSplits;
       expense.description = description;
       expense.location = location;
