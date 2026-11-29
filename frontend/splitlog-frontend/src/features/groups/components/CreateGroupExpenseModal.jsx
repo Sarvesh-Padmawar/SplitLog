@@ -2,6 +2,12 @@ import React, { useState, useEffect } from "react";
 import { X, Plus, Info, Divide } from "lucide-react";
 import { z } from "zod";
 import { showToast } from "../../../components/toastStore";
+import api from "../../../shared/services/axios";
+import { useAuth } from "../../../modules/auth/hooks/useAuth";
+
+const createClientRequestId = () =>
+  globalThis.crypto?.randomUUID?.() ||
+  `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 const CATEGORIES = [
   { value: "food", label: "Food", emoji: "🍔" },
@@ -23,6 +29,8 @@ const expenseSchema = z.object({
  * Form to create an expense for a group with split configuration.
  */
 export default function CreateGroupExpenseModal({ open, onClose, onSubmit, members = [], loading }) {
+  const { user } = useAuth();
+  const payerId = user?._id || user?.id;
   const [description, setDescription] = useState("");
   const [totalAmount, setTotalAmount] = useState("");
   const [category, setCategory] = useState("other");
@@ -33,11 +41,20 @@ export default function CreateGroupExpenseModal({ open, onClose, onSubmit, membe
   // Maps member._id -> amount string
   const [splitAmounts, setSplitAmounts] = useState({});
   const [validationError, setValidationError] = useState("");
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [clientRequestId, setClientRequestId] = useState("");
+
+  useEffect(() => {
+    if (open) {
+      setClientRequestId(createClientRequestId());
+    } else {
+      setClientRequestId("");
+    }
+  }, [open]);
 
   // Initialize selected members to everyone in the group
   useEffect(() => {
     if (open && members.length > 0) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDescription("");
       setTotalAmount("");
       setCategory("other");
@@ -60,10 +77,18 @@ export default function CreateGroupExpenseModal({ open, onClose, onSubmit, membe
   const activeMembers = members.filter((m) => selectedMembers[m._id]);
 
   // Handle auto split equally
-  const handleSplitEqually = () => {
+  const handleSplitEqually = async () => {
+    if (!/^\d+(?:\.\d{1,2})?$/.test(totalAmount)) {
+      setValidationError("Total amount must have no more than two decimal places.");
+      return;
+    }
     const amountNum = parseFloat(totalAmount);
     if (isNaN(amountNum) || amountNum <= 0) {
       setValidationError("Please enter a valid total amount first");
+      return;
+    }
+    if (!payerId || !members.some((member) => member._id === payerId)) {
+      setValidationError("The payer must be a member of this group.");
       return;
     }
     if (activeMembers.length === 0) {
@@ -71,30 +96,40 @@ export default function CreateGroupExpenseModal({ open, onClose, onSubmit, membe
       return;
     }
 
+    // Payer first so the server applies the locked first-participant tie-break.
+    const participants = [
+      payerId,
+      ...activeMembers
+        .map((member) => member._id)
+        .filter((memberId) => memberId !== payerId),
+    ];
+
     setValidationError("");
-    const equalShare = (amountNum / activeMembers.length).toFixed(2);
-    
-    const newAmounts = { ...splitAmounts };
-    members.forEach((m) => {
-      if (selectedMembers[m._id]) {
-        newAmounts[m._id] = equalShare;
-      } else {
-        newAmounts[m._id] = "";
+    setPreviewLoading(true);
+    try {
+      const { data } = await api.post("/expenses/split-preview", {
+        totalAmount: amountNum,
+        participants,
+        strategy: "equal",
+      });
+      const newAmounts = { ...splitAmounts };
+      for (const split of data.splits) {
+        newAmounts[split.userId] = String(split.amount);
       }
-    });
-
-    // Adjust the last person's share to prevent rounding errors
-    const calculatedSum = parseFloat(equalShare) * activeMembers.length;
-    const difference = amountNum - calculatedSum;
-    if (Math.abs(difference) > 0.001 && activeMembers.length > 0) {
-      const lastMemberId = activeMembers[activeMembers.length - 1]._id;
-      newAmounts[lastMemberId] = (parseFloat(equalShare) + difference).toFixed(2);
+      setSplitAmounts(newAmounts);
+    } catch (error) {
+      setValidationError(
+        error.response?.data?.message || "Failed to calculate the split.",
+      );
+    } finally {
+      setPreviewLoading(false);
     }
-
-    setSplitAmounts(newAmounts);
   };
 
   const handleToggleMember = (memberId) => {
+    if (memberId === payerId) {
+      return;
+    }
     setSelectedMembers((prev) => {
       const next = { ...prev, [memberId]: !prev[memberId] };
       // Clear split amount if deselected
@@ -131,13 +166,31 @@ export default function CreateGroupExpenseModal({ open, onClose, onSubmit, membe
       return;
     }
 
-    // Build splits array
-    const splits = [];
-    let splitSum = 0;
+    if (!/^\d+(?:\.\d{1,2})?$/.test(totalAmount)) {
+      setValidationError("Total amount must have no more than two decimal places.");
+      return;
+    }
 
-    for (const member of activeMembers) {
-      const splitAmt = parseFloat(splitAmounts[member._id]);
-      if (isNaN(splitAmt) || splitAmt <= 0) {
+    if (!payerId || !members.some((member) => member._id === payerId)) {
+      setValidationError("The payer must be a member of this group.");
+      return;
+    }
+
+    // Payer first in every submitted participant list.
+    const orderedMembers = [
+      members.find((member) => member._id === payerId),
+      ...activeMembers.filter((member) => member._id !== payerId),
+    ];
+    const splits = [];
+
+    for (const member of orderedMembers) {
+      const amountText = splitAmounts[member._id];
+      const splitAmt = parseFloat(amountText);
+      if (
+        !/^\d+(?:\.\d{1,2})?$/.test(amountText || "") ||
+        isNaN(splitAmt) ||
+        splitAmt < 0
+      ) {
         setValidationError(`Please enter a valid split amount for ${member.name}`);
         return;
       }
@@ -145,15 +198,6 @@ export default function CreateGroupExpenseModal({ open, onClose, onSubmit, membe
         user: member._id,
         amount: splitAmt,
       });
-      splitSum += splitAmt;
-    }
-
-    // Verify sum
-    if (Math.abs(splitSum - amountNum) > 0.01) {
-      setValidationError(
-        `Sum of splits (₹${splitSum.toFixed(2)}) does not match the total amount (₹${amountNum.toFixed(2)})`
-      );
-      return;
     }
 
     const payload = {
@@ -161,6 +205,7 @@ export default function CreateGroupExpenseModal({ open, onClose, onSubmit, membe
       description: description.trim(),
       category,
       splits,
+      clientRequestId: clientRequestId || createClientRequestId(),
     };
 
     const res = await onSubmit(payload);
@@ -282,10 +327,10 @@ export default function CreateGroupExpenseModal({ open, onClose, onSubmit, membe
                   <button
                     type="button"
                     onClick={handleSplitEqually}
-                    className="flex items-center gap-1 text-xs text-emerald-400 hover:text-emerald-300 font-semibold transition-all duration-200"
+                    disabled={previewLoading}
+                    className="flex items-center gap-1 text-xs text-emerald-400 hover:text-emerald-300 font-semibold transition-all duration-200 disabled:opacity-50"
                   >
-                    <Divide size={12} />
-                    Split Equally
+                    {previewLoading ? "Calculating..." : <><Divide size={12} />Split Equally</>}
                   </button>
                 )}
               </div>
@@ -304,6 +349,7 @@ export default function CreateGroupExpenseModal({ open, onClose, onSubmit, membe
                           type="checkbox"
                           checked={isChecked}
                           onChange={() => handleToggleMember(member._id)}
+                          disabled={member._id === payerId}
                           className="w-4 h-4 rounded border-gray-600 text-emerald-500 bg-surface-100 focus:ring-emerald-500/40 cursor-pointer"
                         />
                         

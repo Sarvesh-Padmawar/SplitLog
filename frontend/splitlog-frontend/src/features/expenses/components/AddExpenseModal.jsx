@@ -13,6 +13,7 @@ import {
 import api from "../../../shared/services/axios";
 import { showToast } from "../../../components/toastStore";
 import { extractData } from "../../../shared/utils/apiHelper";
+import { useAuth } from "../../../modules/auth/hooks/useAuth";
 
 const CATEGORIES = [
   { value: "food", label: "Food", emoji: "🍔" },
@@ -22,7 +23,13 @@ const CATEGORIES = [
   { value: "other", label: "Other", emoji: "📌" },
 ];
 
+const createClientRequestId = () =>
+  globalThis.crypto?.randomUUID?.() ||
+  `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 export default function AddExpenseModal({ open, onClose, existingExpense, onSuccess }) {
+  const { user } = useAuth();
+  const payerId = user?._id || user?.id;
   const [totalAmount, setTotalAmount] = useState("");
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
@@ -32,6 +39,17 @@ export default function AddExpenseModal({ open, onClose, existingExpense, onSucc
   const [loading, setLoading] = useState(false);
   const [loadingFriends, setLoadingFriends] = useState(false);
   const [expenseDate, setExpenseDate] = useState("");
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState("");
+  const [clientRequestId, setClientRequestId] = useState("");
+
+  useEffect(() => {
+    if (open && !existingExpense) {
+      setClientRequestId(createClientRequestId());
+    } else {
+      setClientRequestId("");
+    }
+  }, [open, existingExpense]);
 
   /* ================= FETCH FRIENDS ================= */
   useEffect(() => {
@@ -103,25 +121,52 @@ export default function AddExpenseModal({ open, onClose, existingExpense, onSucc
     );
   };
 
-  const splitEqually = () => {
-    if (!totalAmount || Number(totalAmount) <= 0) {
+  const splitEqually = async () => {
+    if (
+      !/^\d+(?:\.\d{1,2})?$/.test(totalAmount) ||
+      Number(totalAmount) <= 0
+    ) {
       showToast("Enter a valid amount first", "error");
       return;
     }
-    
-    // We split among the user + all selected friends
-    const totalParticipants = splits.filter(s => s.user).length + 1;
-    
-    // Calculate equal share
-    const total = Number(totalAmount);
-    const equalShare = Number((total / totalParticipants).toFixed(2));
-    
-    // Adjust the last person's share to account for decimal rounding issues
-    // Just applying equalShare to all friends. The user takes whatever is left (myShare).
-    
-    setSplits((prev) =>
-      prev.map((s) => s.user ? { ...s, amount: equalShare.toString() } : s)
-    );
+    if (!payerId) {
+      setPreviewError("Unable to identify the payer.");
+      return;
+    }
+
+    const selectedSplits = splits.filter((split) => split.user);
+    // Payer first so the server uses the locked first-participant tie-break.
+    const participants = [
+      payerId,
+      ...selectedSplits.map((split) => split.user).filter((id) => id !== payerId),
+    ];
+
+    try {
+      setPreviewLoading(true);
+      setPreviewError("");
+      const { data } = await api.post("/expenses/split-preview", {
+        totalAmount: Number(totalAmount),
+        participants,
+        strategy: "equal",
+      });
+      const amounts = new Map(
+        data.splits.map((split) => [split.userId, split.amount]),
+      );
+      setSplits((prev) =>
+        prev.map((split) =>
+          split.user && amounts.has(split.user)
+            ? { ...split, amount: String(amounts.get(split.user)) }
+            : split,
+        ),
+      );
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to calculate the split.";
+      setPreviewError(message);
+      showToast(message, "error");
+    } finally {
+      setPreviewLoading(false);
+    }
   };
 
   /* ================= AVAILABLE FRIENDS (not already selected) ================= */
@@ -130,15 +175,43 @@ export default function AddExpenseModal({ open, onClose, existingExpense, onSucc
     (f) => !selectedUserIds.includes(f._id)
   );
 
+  const splitTotal = splits.reduce(
+    (total, split) => total + (Number(split.amount) || 0),
+    0,
+  );
+  const myShare =
+    totalAmount && Number(totalAmount) > 0
+      ? Math.max(0, Number(totalAmount) - splitTotal)
+      : 0;
+
   /* ================= SUBMIT ================= */
   const handleSubmit = async () => {
-    if (!totalAmount || Number(totalAmount) <= 0) {
+    if (
+      !/^\d+(?:\.\d{1,2})?$/.test(totalAmount) ||
+      Number(totalAmount) <= 0
+    ) {
       showToast("Enter a valid amount", "error");
+      return;
+    }
+    if (
+      splits.some(
+        (split) =>
+          split.amount !== "" &&
+          !/^\d+(?:\.\d{1,2})?$/.test(String(split.amount)),
+      )
+    ) {
+      showToast("Split amounts must have no more than two decimal places", "error");
       return;
     }
 
     const validSplits = splits
-      .filter((s) => s.user && s.amount && Number(s.amount) > 0)
+      .filter(
+        (s) =>
+          s.user &&
+          s.amount !== "" &&
+          Number.isFinite(Number(s.amount)) &&
+          Number(s.amount) >= 0,
+      )
       .map((s) => ({ user: s.user, amount: Number(s.amount) }));
 
     const isoDate = expenseDate ? new Date(expenseDate).toISOString() : new Date().toISOString();
@@ -163,6 +236,7 @@ export default function AddExpenseModal({ open, onClose, existingExpense, onSucc
           location,
           category,
           date: isoDate,
+          clientRequestId: clientRequestId || createClientRequestId(),
         });
         showToast("Expense added successfully!", "success");
       }
@@ -176,16 +250,6 @@ export default function AddExpenseModal({ open, onClose, existingExpense, onSucc
   };
 
   if (!open) return null;
-
-  /* ================= REMAINING AMOUNT ================= */
-  const splitTotal = splits.reduce(
-    (sum, s) => sum + (Number(s.amount) || 0),
-    0
-  );
-  const myShare =
-    totalAmount && Number(totalAmount) > 0
-      ? Math.max(0, Number(totalAmount) - splitTotal)
-      : 0;
 
   return (
     /* Backdrop */
@@ -320,11 +384,12 @@ export default function AddExpenseModal({ open, onClose, existingExpense, onSucc
               <div className="flex items-center gap-3">
                 {splits.length > 0 && splits.some(s => s.user) && (
                   <button
+                    type="button"
                     onClick={splitEqually}
-                    className="flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 font-medium transition"
+                    disabled={previewLoading}
+                    className="flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 font-medium transition disabled:opacity-50"
                   >
-                    <Divide className="w-3.5 h-3.5" />
-                    Split Equally
+                    {previewLoading ? "Calculating..." : <><Divide className="w-3.5 h-3.5" />Split Equally</>}
                   </button>
                 )}
                 <button
@@ -337,6 +402,10 @@ export default function AddExpenseModal({ open, onClose, existingExpense, onSucc
                 </button>
               </div>
             </div>
+
+            {previewError && (
+              <p className="text-xs text-red-400" role="alert">{previewError}</p>
+            )}
 
             {loadingFriends ? (
               <div className="flex justify-center py-4">
@@ -418,9 +487,7 @@ export default function AddExpenseModal({ open, onClose, existingExpense, onSucc
               </div>
               {splits.length > 0 && (
                 <div className="flex justify-between">
-                  <span className="text-gray-500">
-                    Friends' share
-                  </span>
+                  <span className="text-gray-500">Friends' share</span>
                   <span className="text-red-400 font-medium">
                     ₹{splitTotal.toFixed(2)}
                   </span>
