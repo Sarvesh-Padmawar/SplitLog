@@ -10,6 +10,7 @@ import {
   editExpense,
   deleteExpense,
   getExpenseById,
+  previewSplit,
 } from "./expense.controller.js";
 
 const router = express.Router();
@@ -17,6 +18,7 @@ const router = express.Router();
 router.param("expenseId", sanitizeRouteParams);
 router.param("expenseId", validateObjectIdParam("expenseId"));
 
+router.post("/split-preview", protect, previewSplit);
 router.post("/", protect, addExpense);
 router.get("/:expenseId", protect, getExpenseById);
 router.patch("/:expenseId/respond", protect, respondToSplit);

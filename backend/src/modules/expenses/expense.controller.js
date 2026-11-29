@@ -2,6 +2,7 @@ import * as expenseService from "./expense.service.js";
 import {
   validateAddExpenseInput,
   validateRespondToSplitInput,
+  validateSplitPreviewInput,
 } from "./expense.validators.js";
 
 /**
@@ -26,12 +27,31 @@ export const addExpense = async (req, res) => {
       location,
       category,
       date,
+      clientRequestId: validation.value.clientRequestId,
     });
 
     return res.status(201).json({
       message: "Expense added successfully",
       expense,
     });
+  } catch (error) {
+    const status = error.status || 400;
+    return res.status(status).json({ message: error.message });
+  }
+};
+
+export const previewSplit = (req, res) => {
+  const validation = validateSplitPreviewInput(req.body);
+  if (validation.error) {
+    return res.status(400).json({ message: validation.error });
+  }
+
+  try {
+    const splits = expenseService.previewExpenseSplit({
+      userId: req.user,
+      ...validation.value,
+    });
+    return res.status(200).json({ splits });
   } catch (error) {
     const status = error.status || 400;
     return res.status(status).json({ message: error.message });
