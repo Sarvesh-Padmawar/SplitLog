@@ -38,6 +38,11 @@ const expenseSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    clientRequestId: {
+      type: String,
+      minlength: 1,
+      maxlength: 128,
+    },
 
     splits: {
       type: [splitSchema],
@@ -78,5 +83,14 @@ const expenseSchema = new mongoose.Schema(
 expenseSchema.index({ paidBy: 1, date: -1 });
 expenseSchema.index({ "splits.user": 1, date: -1 });
 expenseSchema.index({ group: 1, date: -1 });
+expenseSchema.index(
+  { paidBy: 1, clientRequestId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      clientRequestId: { $exists: true, $type: "string" },
+    },
+  },
+);
 
 export default mongoose.model("Expense", expenseSchema);
