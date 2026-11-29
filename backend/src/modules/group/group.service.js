@@ -6,6 +6,7 @@ import Notification from "../../models/Notification.model.js";
 import Settlement from "../../models/Settlement.model.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { socketManager } from "../../socket/socketManager.js";
+import { emitNotificationCreated } from "../notifications/notification.delivery.js";
 import { incrementDashboardVersions } from "../../utils/dashboardVersion.js";
 import { getCache, setCache } from "../../utils/cache.js";
 import {
@@ -91,14 +92,15 @@ export const updateGroup = async (userId, groupId, updateData) => {
     const updaterName = updater?.name || "Someone";
     const notificationPromises = group.members
       .filter((m) => m.toString() !== userId.toString())
-      .map((memberId) =>
-        Notification.create({
+      .map(async (memberId) => {
+        const notification = await Notification.create({
           recipient: memberId,
           sender: userId,
           type: "group_updated",
           message: `The group "${group.name}" was updated by ${updaterName}.`,
-        }),
-      );
+        });
+        await emitNotificationCreated(notification);
+      });
     await Promise.all(notificationPromises);
   } catch (notifErr) {
     console.error(
@@ -197,12 +199,13 @@ export const addMember = async (creatorId, groupId, targetUsername) => {
   // Dispatch notification for group added
   try {
     const creator = await User.findById(creatorId).select("name");
-    await Notification.create({
+    const notification = await Notification.create({
       recipient: targetUserId,
       sender: creatorId,
       type: "group_added",
       message: `${creator?.name || "Someone"} added you to the group "${group.name}".`,
     });
+    await emitNotificationCreated(notification);
   } catch (notifErr) {
     console.error("Failed to send group added notification:", notifErr.message);
   }
@@ -277,12 +280,13 @@ export const removeMember = async (creatorId, groupId, targetUserId) => {
   // Dispatch notification for group removed
   try {
     const creator = await User.findById(creatorId).select("name");
-    await Notification.create({
+    const notification = await Notification.create({
       recipient: targetUserId,
       sender: creatorId,
       type: "group_removed",
       message: `${creator?.name || "Someone"} removed you from the group "${group.name}".`,
     });
+    await emitNotificationCreated(notification);
   } catch (notifErr) {
     console.error(
       "Failed to send group removed notification:",
@@ -454,8 +458,8 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
 
     const notificationPromises = finalSplits
       .filter((split) => split.user.toString() !== paidById.toString())
-      .map((split) =>
-        Notification.create({
+      .map(async (split) => {
+        const notification = await Notification.create({
           recipient: split.user,
           sender: paidById,
           expense: expense._id,
@@ -463,8 +467,9 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
           message: `${senderName} split ₹${split.amount} with you${
             description ? ` for "${description}"` : ""
           }`,
-        }),
-      );
+        });
+        await emitNotificationCreated(notification);
+      });
 
     await Promise.all(notificationPromises);
   } catch (notifErr) {
@@ -832,8 +837,11 @@ export const leaveGroup = async (userId, groupId) => {
 
   const session = await mongoose.startSession();
   let groupBalanceVersion;
+  const notificationsToEmit = [];
   try {
     await session.withTransaction(async () => {
+      notificationsToEmit.length = 0;
+
       // 5. Remove user from group's members array
       const removeResult = await Group.updateOne(
         { _id: groupId, isActive: true, members: userId },
@@ -861,7 +869,10 @@ export const leaveGroup = async (userId, groupId) => {
         message: `${leaver?.name || "A member"} has voluntarily left the group "${group.name}".`,
       });
       await notification.save({ session });
+      notificationsToEmit.push(notification);
     });
+
+    await Promise.all(notificationsToEmit.map(emitNotificationCreated));
 
     logGroupBalanceInvalidation(groupId, groupBalanceVersion);
 
@@ -959,9 +970,12 @@ export const settleUpGroup = async (
 
   const session = await mongoose.startSession();
   let settlement;
+  const notificationsToEmit = [];
 
   try {
     await session.withTransaction(async () => {
+      notificationsToEmit.length = 0;
+
       // 3. Prevent duplicate pending requests in this group and direction.
       const existingPending = await Settlement.findOne({
         from: fromUserId,
@@ -1132,10 +1146,13 @@ export const settleUpGroup = async (
       });
 
       await notification.save({ session });
+      notificationsToEmit.push(notification);
     });
   } finally {
     await session.endSession();
   }
+
+  await Promise.all(notificationsToEmit.map(emitNotificationCreated));
 
   // 10. Emit socket event only after successful transaction commit.
   if (settlement) {

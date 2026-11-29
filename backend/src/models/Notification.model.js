@@ -61,23 +61,4 @@ const notificationSchema = new mongoose.Schema(
 notificationSchema.index({ recipient: 1, createdAt: -1 });
 notificationSchema.index({ recipient: 1, read: 1 });
 
-// Post-save hook to emit real-time updates via Socket.IO
-notificationSchema.post("save", async function (doc, next) {
-  try {
-    const { socketManager } = await import("../socket/socketManager.js");
-    
-    // Populate sender, expense, settlement before emitting
-    const populated = await doc.populate([
-      { path: "sender", select: "name username" },
-      { path: "expense", select: "totalAmount description category" },
-      { path: "settlement", select: "amount status from to" },
-    ]);
-    
-    socketManager.sendToUser(doc.recipient.toString(), "notification_created", populated);
-  } catch (error) {
-    console.error("[NotificationModel] Error in post-save hook:", error);
-  }
-  if (typeof next === "function") next();
-});
-
 export default mongoose.model("Notification", notificationSchema);

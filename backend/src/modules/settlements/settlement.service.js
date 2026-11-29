@@ -11,6 +11,7 @@ import {
   incrementGroupBalanceVersion,
   logGroupBalanceInvalidation,
 } from "../../utils/groupBalanceVersion.js";
+import { emitNotificationCreated } from "../notifications/notification.delivery.js";
 /**
  * Initiates a new settlement request.
  * Performs deep ledger math check to block overpayments.
@@ -231,13 +232,14 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
     const sender = await User.findById(from).select("name");
     const senderName = sender?.name || "Someone";
 
-    await Notification.create({
+    const notification = await Notification.create({
       recipient: friendId,
       sender: from,
       settlement: settlement._id,
       type: "settlement_request",
       message: `${senderName} sent you a settlement request of ₹${settlement.amount}`,
     });
+    await emitNotificationCreated(notification);
   } catch (notifErr) {
     console.error(
       "Failed to send settlement notification:",
