@@ -2,6 +2,7 @@ import { Server } from "socket.io";
 import { socketAuth } from "./middleware/socketAuth.js";
 import { socketManager } from "./socketManager.js";
 import { registerSocketHandlers } from "./socketHandlers.js";
+import { allowedOrigins } from "../config/allowedOrigins.js";
 
 let io = null;
 
@@ -13,7 +14,7 @@ let io = null;
 export const initSocket = (server) => {
   io = new Server(server, {
     cors: {
-      origin: process.env.CLIENT_URL || "http://localhost:5173",
+      origin: allowedOrigins,
       credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     },

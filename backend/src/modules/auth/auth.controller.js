@@ -25,7 +25,7 @@ import {
   validateForgotPasswordInput
 } from "./auth.validators.js";
 
-import { generateToken } from "./auth.utils.js";
+import { generateToken, getAuthCookieOptions } from "./auth.utils.js";
 
 // ── REGISTER ───────────────────────────────────────────────────────────────
 export const registerUser = async (req, res) => {
@@ -35,7 +35,7 @@ export const registerUser = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    await createUser(req.body);
+    await createUser(validation.value);
 
     return res.status(201).json({
       message: "Registration successful! Please check your email and click the verification link to activate your account.",
@@ -57,7 +57,7 @@ export const loginUser = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    const user = await authenticateUser(req.body);
+    const user = await authenticateUser(validation.value);
 
     // Set HTTP-only JWT cookie
     generateToken(user._id, res);
@@ -89,7 +89,7 @@ export const googleLogin = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    const { credential } = req.body;
+    const { credential } = validation.value;
 
     const payload = await verifyGoogleToken(credential);
     const user = await linkOrCreateGoogleUser({
@@ -120,12 +120,7 @@ export const googleLogin = async (req, res) => {
 
 // ── LOGOUT ─────────────────────────────────────────────────────────────────
 export const logoutUser = (req, res) => {
-  res.cookie("jwt", "", {
-    maxAge: 0,
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-  });
+  res.cookie("jwt", "", getAuthCookieOptions(0));
   return res.status(200).json({ message: "Logged out successfully" });
 };
 
@@ -158,7 +153,10 @@ export const completeProfile = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    const user = await completeUserProfile(req.user, req.body.username);
+    const user = await completeUserProfile(
+      req.user,
+      validation.value.username,
+    );
 
     return res.status(200).json({
       message: "Profile completed successfully.",
@@ -186,7 +184,7 @@ export const verifyEmail = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    const { token } = req.query;
+    const { token } = validation.value;
 
     await verifyEmailToken(token);
 
@@ -211,7 +209,7 @@ export const resendVerificationEmail = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    const { email } = req.body;
+    const { email } = validation.value;
 
     await createAndSendVerificationToken(email);
 
@@ -233,7 +231,7 @@ export const forgotPassword = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    const { email } = req.body;
+    const { email } = validation.value;
 
     await createAndSendPasswordResetToken(email);
 
@@ -251,7 +249,10 @@ export const resetPassword = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    await resetUserPassword(req.body.token, req.body.newPassword);
+    await resetUserPassword(
+      validation.value.token,
+      validation.value.newPassword,
+    );
 
     return res.status(200).json({
       message: "Password reset successfully. You can now log in with your new password.",

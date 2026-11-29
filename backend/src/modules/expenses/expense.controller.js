@@ -15,7 +15,8 @@ export const addExpense = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    const { totalAmount, splits = [], description, location, category, date } = req.body;
+    const { totalAmount, splits, description, location, category, date } =
+      validation.value;
 
     const expense = await expenseService.createExpense({
       paidBy,
@@ -49,7 +50,7 @@ export const respondToSplit = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    const { status } = req.body;
+    const { status } = validation.value;
 
     const expense = await expenseService.respondToExpenseSplit({
       userId,
@@ -83,7 +84,8 @@ export const editExpense = async (req, res) => {
       return res.status(400).json({ message: validation.error });
     }
 
-    const { totalAmount, splits = [], description, location, category, date } = req.body;
+    const { totalAmount, splits, description, location, category, date } =
+      validation.value;
 
     const expense = await expenseService.updateExpense({
       userId,

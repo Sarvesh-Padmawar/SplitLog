@@ -3,6 +3,7 @@ import { asyncHandler } from "../../utils/asyncHandler.js";
 import {
   validateSendRequestInput,
   validateActionRequestInput,
+  validateSearchUsernameInput,
 } from "./friend.validators.js";
 
 /**
@@ -12,13 +13,14 @@ export const searchUserByUsername = asyncHandler(async (req, res) => {
   const currentUserId = req.user;
   const { username } = req.params;
 
-  if (!username) {
-    return res.status(400).json({ message: "Username is required" });
+  const validation = validateSearchUsernameInput({ username });
+  if (validation.error) {
+    return res.status(400).json({ message: validation.error });
   }
 
   const user = await friendService.findUserByUsername({
     currentUserId,
-    username,
+    username: validation.value.username,
   });
 
   return res.status(200).json(user);
@@ -34,7 +36,7 @@ export const sendFriendRequest = asyncHandler(async (req, res) => {
     return res.status(400).json({ message: validation.error });
   }
 
-  const { toUserId } = req.body;
+  const { toUserId } = validation.value;
 
   await friendService.initiateFriendRequest({
     fromUserId,
@@ -68,7 +70,7 @@ export const acceptFriendRequest = asyncHandler(async (req, res) => {
     return res.status(400).json({ message: validation.error });
   }
 
-  const { requestId } = req.body;
+  const { requestId } = validation.value;
 
   await friendService.approveFriendship({
     userId,
@@ -88,7 +90,7 @@ export const rejectFriendRequest = asyncHandler(async (req, res) => {
     return res.status(400).json({ message: validation.error });
   }
 
-  const { requestId } = req.body;
+  const { requestId } = validation.value;
 
   await friendService.declineFriendship({
     userId,

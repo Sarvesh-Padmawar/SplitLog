@@ -1,5 +1,6 @@
 import express from "express";
 import { protect } from "../auth/auth.middleware.js";
+import { sanitizeRouteParams } from "../../middleware/requestSecurity.middleware.js";
 import {
   searchUserByUsername,
   sendFriendRequest,
@@ -12,6 +13,7 @@ import {
 const router = express.Router();
 
 router.use(protect);
+router.param("username", sanitizeRouteParams);
 
 router.get("/", listFriends);
 router.get("/search/:username", searchUserByUsername);

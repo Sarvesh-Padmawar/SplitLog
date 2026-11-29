@@ -2,6 +2,7 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
+import { parseSanitizedQuery, sanitizeRequestInputs, corsMiddleware, requireTrustedOriginForCookieWrites } from "./middleware/requestSecurity.middleware.js";
 import authRoutes from "./modules/auth/auth.routes.js";
 import friendRoutes from "./modules/friends/friend.routes.js";
 import expenseRoutes from "./modules/expenses/expense.routes.js";
@@ -19,6 +20,7 @@ import { notFoundHandler } from "./middleware/notFound.middleware.js";
 
 
 const app = express();
+app.set("query parser", parseSanitizedQuery);
 
 // // time each request on the server
 // app.use((req, res, next) => {
@@ -33,6 +35,8 @@ const app = express();
 // Security headers
 app.use(helmet());
 
+app.use(corsMiddleware);
+
 // Global Rate Limiter for all /api routes
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -44,27 +48,10 @@ const globalLimiter = rateLimit({
 
 app.use("/api", globalLimiter);
 
-
-
-
-
-
-// Manual CORS middleware (cors v2.8.5 has Express 5 compatibility issues)
-app.use((req, res, next) => {
-  res.setHeader("Access-Control-Allow-Origin", "http://localhost:5173");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  res.setHeader("Access-Control-Allow-Credentials", "true");
-
-  // Handle preflight
-  if (req.method === "OPTIONS") {
-    return res.status(204).end();
-  }
-  next();
-});
-
 app.use(express.json());
-app.use(cookieParser()); 
+app.use(cookieParser());
+app.use(sanitizeRequestInputs);
+app.use("/api", requireTrustedOriginForCookieWrites);
 
 app.use("/api/auth", authRoutes);
 app.use("/api/friends", friendRoutes);
