@@ -1,5 +1,9 @@
 import express from "express";
 import { protect } from "../auth/auth.middleware.js";
+import {
+  sanitizeRouteParams,
+  validateObjectIdParam,
+} from "../../middleware/requestSecurity.middleware.js";
 
 
 import {
@@ -19,6 +23,11 @@ import {
 
 const router = express.Router();
 router.use(protect);
+
+router.param("groupId", sanitizeRouteParams);
+router.param("groupId", validateObjectIdParam("groupId"));
+router.param("userId", sanitizeRouteParams);
+router.param("userId", validateObjectIdParam("userId"));
 
 router.post("/",createGroup);
 router.get("/",getMyGroups);

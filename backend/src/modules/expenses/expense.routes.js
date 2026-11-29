@@ -1,6 +1,10 @@
 import express from "express";
 import { protect } from "../auth/auth.middleware.js";
 import {
+  sanitizeRouteParams,
+  validateObjectIdParam,
+} from "../../middleware/requestSecurity.middleware.js";
+import {
   addExpense,
   respondToSplit,
   editExpense,
@@ -9,6 +13,9 @@ import {
 } from "./expense.controller.js";
 
 const router = express.Router();
+
+router.param("expenseId", sanitizeRouteParams);
+router.param("expenseId", validateObjectIdParam("expenseId"));
 
 router.post("/", protect, addExpense);
 router.get("/:expenseId", protect, getExpenseById);

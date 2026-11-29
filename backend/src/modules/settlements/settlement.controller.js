@@ -2,6 +2,7 @@ import * as settlementService from "./settlement.service.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import {
   validateCreateSettlementInput,
+  validateSettlementActionInput,
   validateRejectSettlementInput,
 } from "./settlement.validators.js";
 
@@ -15,7 +16,7 @@ export const createSettlement = asyncHandler(async (req, res) => {
     return res.status(400).json({ message: validation.error });
   }
 
-  const { friendId, amount } = req.body;
+  const { friendId, amount } = validation.value;
 
   const settlement = await settlementService.initiateSettlement({
     from,
@@ -34,11 +35,11 @@ export const createSettlement = asyncHandler(async (req, res) => {
  */
 export const acceptSettlement = asyncHandler(async (req, res) => {
   const userId = req.user.toString();
-  const { settlementId } = req.body;
-
-  if (!settlementId) {
-    return res.status(400).json({ message: "Settlement ID is required" });
+  const validation = validateSettlementActionInput(req.body);
+  if (validation.error) {
+    return res.status(400).json({ message: validation.error });
   }
+  const { settlementId } = validation.value;
 
   const settlement = await settlementService.approveSettlement({
     userId,
@@ -56,12 +57,11 @@ export const acceptSettlement = asyncHandler(async (req, res) => {
  */
 export const rejectSettlement = asyncHandler(async (req, res) => {
   const userId = req.user.toString();
-  const { settlementId, reason } = req.body;
-
   const validation = validateRejectSettlementInput(req.body);
   if (validation.error) {
     return res.status(400).json({ message: validation.error });
   }
+  const { settlementId, reason } = validation.value;
 
   const settlement = await settlementService.declineSettlement({
     userId,

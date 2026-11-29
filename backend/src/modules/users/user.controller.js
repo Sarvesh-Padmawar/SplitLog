@@ -13,7 +13,10 @@ export const updateProfile = asyncHandler(async (req, res) => {
   }
 
   // req.user contains the authenticated user's ID
-  const updatedUser = await userService.updateProfile(req.user, req.body);
+  const updatedUser = await userService.updateProfile(
+    req.user,
+    validation.value,
+  );
 
   return res.status(200).json({
     message: "Profile updated successfully.",
@@ -30,7 +33,7 @@ export const updatePassword = asyncHandler(async (req, res) => {
     throw new ApiError(400, validation.error);
   }
 
-  await userService.updatePassword(req.user, req.body);
+  await userService.updatePassword(req.user, validation.value);
 
   return res.status(200).json({
     message: "Password updated successfully.",

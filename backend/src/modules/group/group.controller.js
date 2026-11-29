@@ -18,7 +18,7 @@ export const createGroup = asyncHandler(async (req, res) => {
     throw new ApiError(400, validation.error);
   }
 
-  const group = await groupService.createGroup(req.user, req.body);
+  const group = await groupService.createGroup(req.user, validation.value);
 
   res.status(201).json({
     success: true,
@@ -60,7 +60,11 @@ export const updateGroup = asyncHandler(async (req, res) => {
     throw new ApiError(400, validation.error);
   }
 
-  const updatedGroup = await groupService.updateGroup(req.user, groupId, req.body);
+  const updatedGroup = await groupService.updateGroup(
+    req.user,
+    groupId,
+    validation.value,
+  );
 
   res.status(200).json({
     success: true,
@@ -123,7 +127,11 @@ export const createGroupExpense = asyncHandler(async (req, res) => {
     throw new ApiError(400, validation.error);
   }
 
-  const expense = await groupService.createGroupExpense(req.user, groupId, req.body);
+  const expense = await groupService.createGroupExpense(
+    req.user,
+    groupId,
+    validation.value,
+  );
 
   res.status(201).json({
     success: true,
@@ -185,7 +193,11 @@ export const settleUpGroup = asyncHandler(async (req, res) => {
     throw new ApiError(400, bodyValidation.error);
   }
 
-  const settlement = await groupService.settleUpGroup(req.user, groupId, req.body);
+  const settlement = await groupService.settleUpGroup(
+    req.user,
+    groupId,
+    bodyValidation.value,
+  );
 
   res.status(200).json({
     success: true,
