@@ -289,7 +289,7 @@ describe("client service errors reach HTTP responses", () => {
 
     expect(response.status).toBe(400);
     expect(response.body.message).toBe(
-      "Sum of splits (₹60) must equal total amount (₹100)",
+      "Split amounts must equal the total amount exactly.",
     );
   });
 });
