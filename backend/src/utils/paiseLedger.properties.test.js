@@ -154,10 +154,8 @@ describe("integer-paise friend ledger properties", () => {
             ],
           );
           const allocation = allocations[expense._id];
-          const paidPaise = rupeesToPaise(String(allocation.paidAmount));
-          const remainingPaise = rupeesToPaise(
-            String(allocation.remainingAmount),
-          );
+          const paidPaise = allocation.paidAmountPaise;
+          const remainingPaise = allocation.remainingAmountPaise;
 
           expect(paidPaise).toBeGreaterThanOrEqual(0);
           expect(remainingPaise).toBeGreaterThanOrEqual(0);

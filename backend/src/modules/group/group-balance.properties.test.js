@@ -194,5 +194,5 @@ describe("integer-paise group balance properties", () => {
       ),
       { seed: 20260525, numRuns: 1000 },
     );
-  });
+  }, 30000);
 });

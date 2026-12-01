@@ -13,13 +13,17 @@ const ids = {
   cara: "cccccccccccccccccccccccc",
 };
 
-const split = (user, amount) => ({ user, amount, status: "accepted" });
+const split = (user, amountPaise) => ({
+  user,
+  amountPaise,
+  status: "accepted",
+});
 
 const expense = (id, paidBy, splits, date) => ({
   _id: id,
   paidBy,
   splits,
-  totalAmount: splits.reduce((total, item) => total + item.amount, 0),
+  totalPaise: splits.reduce((total, item) => total + item.amountPaise, 0),
   date: new Date(date),
 });
 
@@ -28,16 +32,16 @@ const sharedExpenses = [
     "111111111111111111111111",
     ids.alice,
     [
-      split(ids.alice, 33.34),
-      split(ids.bob, 33.33),
-      split(ids.cara, 33.33),
+      split(ids.alice, 3334),
+      split(ids.bob, 3333),
+      split(ids.cara, 3333),
     ],
     "2026-03-01",
   ),
   expense(
     "222222222222222222222222",
     ids.bob,
-    [split(ids.bob, 25), split(ids.alice, 25)],
+    [split(ids.bob, 2500), split(ids.alice, 2500)],
     "2026-03-02",
   ),
 ];
@@ -48,18 +52,18 @@ const sharedSettlements = [
     from: ids.bob,
     to: ids.alice,
     status: "accepted",
-    amount: 5,
+    amountPaise: 500,
     expenses: [sharedExpenses[0]._id],
-    allocations: [{ expense: sharedExpenses[0]._id, amount: 5 }],
+    allocations: [{ expense: sharedExpenses[0]._id, amountPaise: 500 }],
   },
   {
     _id: "aaaaaaaaaaaaaaaaaaaaaaa2",
     from: ids.alice,
     to: ids.bob,
     status: "accepted",
-    amount: 10,
+    amountPaise: 1000,
     expenses: [sharedExpenses[1]._id],
-    allocations: [{ expense: sharedExpenses[1]._id, amount: 10 }],
+    allocations: [{ expense: sharedExpenses[1]._id, amountPaise: 1000 }],
   },
 ];
 
@@ -113,13 +117,13 @@ describe("rupee ledger characterization", () => {
     );
     expect(allocations).toEqual({
       [sharedExpenses[0]._id]: {
-        paidAmount: 5,
-        remainingAmount: 28.33,
+        paidAmountPaise: 500,
+        remainingAmountPaise: 2833,
         status: "partially_settled",
       },
       [sharedExpenses[1]._id]: {
-        paidAmount: 10,
-        remainingAmount: 15,
+        paidAmountPaise: 1000,
+        remainingAmountPaise: 1500,
         status: "partially_settled",
       },
     });
@@ -139,7 +143,7 @@ describe("rupee ledger characterization", () => {
 
     expect(deriveExpenseStatus(ids.alice, sharedExpenses[0], {
       [ids.bob]: allocations[sharedExpenses[0]._id],
-      [ids.cara]: { paidAmount: 0, remainingAmount: 33.33 },
+      [ids.cara]: { paidAmountPaise: 0, remainingAmountPaise: 3333 },
     }).status).toBe("partially_settled");
   });
 });

@@ -56,17 +56,17 @@ const expenses = [
     _id: "111111111111111111111111",
     paidBy: ids.alice,
     splits: [
-      { user: ids.alice, amount: 33.34, status: "accepted" },
-      { user: ids.bob, amount: 33.33, status: "accepted" },
-      { user: ids.cara, amount: 33.33, status: "accepted" },
+    { user: ids.alice, amountPaise: 3334, status: "accepted" },
+    { user: ids.bob, amountPaise: 3333, status: "accepted" },
+    { user: ids.cara, amountPaise: 3333, status: "accepted" },
     ],
   },
   {
     _id: "222222222222222222222222",
     paidBy: ids.bob,
     splits: [
-      { user: ids.bob, amount: 25, status: "accepted" },
-      { user: ids.alice, amount: 25, status: "accepted" },
+    { user: ids.bob, amountPaise: 2500, status: "accepted" },
+    { user: ids.alice, amountPaise: 2500, status: "accepted" },
     ],
   },
 ];
@@ -87,7 +87,7 @@ beforeEach(() => {
       group: group._id,
       status: "accepted",
       expenses: [expenses[0]._id],
-      allocations: [{ expense: expenses[0]._id, amount: 5 }],
+      allocations: [{ expense: expenses[0]._id, amountPaise: 500 }],
     },
   ]);
   mocks.getCache.mockResolvedValue(null);

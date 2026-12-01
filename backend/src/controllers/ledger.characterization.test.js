@@ -31,20 +31,20 @@ const ids = {
   cara: "cccccccccccccccccccccccc",
 };
 
-const makeExpense = (id, paidBy, splits, date, totalAmount) => {
+const makeExpense = (id, paidBy, splits, date, totalPaise) => {
   const document = {
     _id: id,
     paidBy,
     splits,
     date: new Date(date),
-    totalAmount,
+    totalPaise,
   };
   document.toObject = () => ({
     _id: document._id,
     paidBy: document.paidBy,
     splits: document.splits,
     date: document.date,
-    totalAmount: document.totalAmount,
+    totalPaise: document.totalPaise,
   });
   return document;
 };
@@ -54,22 +54,22 @@ const expenses = [
     "111111111111111111111111",
     { _id: ids.alice, name: "Alice" },
     [
-      { user: { _id: ids.alice }, amount: 33.34, status: "accepted" },
-      { user: { _id: ids.bob }, amount: 33.33, status: "accepted" },
-      { user: { _id: ids.cara }, amount: 33.33, status: "accepted" },
+      { user: { _id: ids.alice }, amountPaise: 3334, status: "accepted" },
+      { user: { _id: ids.bob }, amountPaise: 3333, status: "accepted" },
+      { user: { _id: ids.cara }, amountPaise: 3333, status: "accepted" },
     ],
     "2026-03-01",
-    100,
+    10000,
   ),
   makeExpense(
     "222222222222222222222222",
     { _id: ids.bob, name: "Bob" },
     [
-      { user: { _id: ids.bob }, amount: 25, status: "accepted" },
-      { user: { _id: ids.alice }, amount: 25, status: "accepted" },
+      { user: { _id: ids.bob }, amountPaise: 2500, status: "accepted" },
+      { user: { _id: ids.alice }, amountPaise: 2500, status: "accepted" },
     ],
     "2026-03-02",
-    50,
+    5000,
   ),
 ];
 
@@ -79,18 +79,18 @@ const settlements = [
     from: ids.bob,
     to: ids.alice,
     status: "accepted",
-    amount: 5,
+    amountPaise: 500,
     expenses: [expenses[0]._id],
-    allocations: [{ expense: expenses[0]._id, amount: 5 }],
+    allocations: [{ expense: expenses[0]._id, amountPaise: 500 }],
   },
   {
     _id: "aaaaaaaaaaaaaaaaaaaaaaa2",
     from: ids.alice,
     to: ids.bob,
     status: "accepted",
-    amount: 10,
+    amountPaise: 1000,
     expenses: [expenses[1]._id],
-    allocations: [{ expense: expenses[1]._id, amount: 10 }],
+    allocations: [{ expense: expenses[1]._id, amountPaise: 1000 }],
   },
 ];
 

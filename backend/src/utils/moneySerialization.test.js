@@ -45,8 +45,10 @@ describe("rupee API and socket serialization", () => {
     });
 
     expect(expense.totalAmount).toBe(12.34);
+    expect(expense.currency).toBeUndefined();
     expect(expense.splits.map(({ amount }) => amount)).toEqual([5, 7.34]);
     expect(settlement.amount).toBe(7.34);
+    expect(settlement.currency).toBeUndefined();
     expect(settlement.allocations[0].amount).toBe(7.34);
     expectNoPaiseKeys({ expense, settlement });
   });
