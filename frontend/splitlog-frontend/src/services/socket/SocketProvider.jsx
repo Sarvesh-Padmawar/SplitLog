@@ -14,51 +14,36 @@ export const SocketProvider = ({ children }) => {
   const [isConnected, setIsConnected] = useState(socket.connected);
 
   useEffect(() => {
-    // Connection management based on auth state
-    if (isAuthenticated) {
-      console.log("[SocketProvider] Authenticated. Connecting socket...");
-      socket.connect();
-    } else {
-      console.log("[SocketProvider] Unauthenticated. Disconnecting socket...");
-      socket.disconnect();
-    }
-
     // Event listeners
     const onConnect = () => {
-      console.log(`[SocketProvider] Socket connected successfully. Socket ID: ${socket.id}`);
       setIsConnected(true);
-
-      // Trigger verification ping to the server
-      console.log("[SocketProvider] Emitting 'ping' test event to server...");
       socket.emit("ping");
     };
 
-    const onDisconnect = (reason) => {
-      console.log(`[SocketProvider] Socket disconnected. Reason: ${reason}`);
+    const onDisconnect = () => {
       setIsConnected(false);
     };
 
     const onConnectError = (error) => {
-      console.error("[SocketProvider] Socket connection error:", error.message);
+      console.error("Socket connection failed:", error.message);
       setIsConnected(false);
-    };
-
-    const onPong = (data) => {
-      console.log("[SocketProvider] Received 'pong' response from server:", data);
     };
 
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     socket.on("connect_error", onConnectError);
-    socket.on("pong", onPong);
+
+    if (isAuthenticated) {
+      socket.connect();
+    } else {
+      socket.disconnect();
+    }
 
     // Cleanup: remove listeners and close connection if component unmounts
     return () => {
-      console.log("[SocketProvider] Cleaning up listeners and disconnecting...");
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
       socket.off("connect_error", onConnectError);
-      socket.off("pong", onPong);
       socket.disconnect();
     };
   }, [isAuthenticated]);
