@@ -62,13 +62,14 @@ const run = async () => {
     // Let's create an expense in the group where creator paid ₹300, split between creator, member1, member2 (₹100 each)
     const expense = await Expense.create({
       paidBy: creator._id,
-      totalAmount: 300,
+      totalPaise: 30000,
+      currency: "INR",
       group: group._id,
       description: "Test Pizza",
       splits: [
-        { user: creator._id, amount: 100, status: "accepted" },
-        { user: member1._id, amount: 100, status: "accepted" },
-        { user: member2._id, amount: 100, status: "accepted" },
+        { user: creator._id, amountPaise: 10000, status: "accepted" },
+        { user: member1._id, amountPaise: 10000, status: "accepted" },
+        { user: member2._id, amountPaise: 10000, status: "accepted" },
       ],
     });
 

@@ -13,8 +13,9 @@ import {
 } from "../../utils/groupBalanceVersion.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { allocate } from "./splitEngine.js";
-import { sum, subtract } from "../../utils/money.js";
+import { formatRupees, sum, subtract } from "../../utils/money.js";
 import { paiseToRupees, rupeesToPaise } from "./expenseMoney.js";
+import { serializeExpense } from "../../utils/moneySerialization.js";
 import {
   assertSameExpenseRequest,
   findExpenseByClientRequestId,
@@ -26,7 +27,7 @@ const getAcceptedGroupSplitSignature = (paidBy, splits) =>
     paidBy.toString(),
     ...splits
       .filter((split) => split.status === "accepted")
-      .map((split) => [split.user.toString(), rupeesToPaise(split.amount)])
+      .map((split) => [split.user.toString(), split.amountPaise])
       .sort(([userA], [userB]) => userA.localeCompare(userB)),
   ]);
 /**
@@ -90,7 +91,7 @@ export const createExpense = async ({
         if (existing) {
           assertSameExpenseRequest(existing, {
             paidBy,
-            totalAmount: paiseToRupees(totalPaise),
+            totalPaise,
             splits: finalSplits,
             description,
             location,
@@ -111,7 +112,8 @@ export const createExpense = async ({
         [
           {
             paidBy,
-            totalAmount: paiseToRupees(totalPaise),
+            totalPaise,
+            currency: "INR",
             splits: finalSplits,
             description,
             location,
@@ -147,7 +149,7 @@ export const createExpense = async ({
     }
     assertSameExpenseRequest(existing, {
       paidBy,
-      totalAmount: paiseToRupees(totalPaise),
+      totalPaise,
       splits: finalSplits,
       description,
       location,
@@ -171,7 +173,7 @@ export const createExpense = async ({
       .filter(
         (s) =>
           s.user.toString() !== paidBy.toString() &&
-          rupeesToPaise(s.amount) > 0,
+          s.amountPaise > 0,
       )
       .map(async (s) => {
         const notification = await Notification.create({
@@ -179,7 +181,7 @@ export const createExpense = async ({
           sender: paidBy,
           expense: expense._id,
           type: "split_request_pending",
-          message: `${senderName} split ₹${s.amount} with you${
+          message: `${senderName} split ₹${formatRupees(s.amountPaise)} with you${
             description ? ` for "${description}"` : ""
           }`,
         });
@@ -196,7 +198,11 @@ export const createExpense = async ({
 
   // Emit socket events after successful commit.
   participants.forEach((uid) => {
-    socketManager.sendToUser(uid, "expense_created", expense);
+    socketManager.sendToUser(
+      uid,
+      "expense_created",
+      serializeExpense(expense),
+    );
   });
 
   return expense;
@@ -364,7 +370,11 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
 
   // Emit real-time events after commit.
   if (expense.group) {
-    socketManager.sendToRoom(`group:${expense.group}`, "expense_updated", expense);
+    socketManager.sendToRoom(
+      `group:${expense.group}`,
+      "expense_updated",
+      serializeExpense(expense),
+    );
   } else {
     const participants = new Set([
       expense.paidBy.toString(),
@@ -372,7 +382,11 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
     ]);
 
     participants.forEach((uid) => {
-      socketManager.sendToUser(uid, "expense_updated", expense);
+      socketManager.sendToUser(
+        uid,
+        "expense_updated",
+        serializeExpense(expense),
+      );
     });
   }
 
@@ -558,7 +572,7 @@ export const updateExpense = async ({
           )
           .map(({ userId, amountPaise }) => ({
             user: userById.get(userId),
-            amount: paiseToRupees(amountPaise),
+            amountPaise,
             status: userId === paidBy ? "accepted" : "pending",
           }));
       } else {
@@ -571,7 +585,8 @@ export const updateExpense = async ({
         });
       }
 
-      expense.totalAmount = paiseToRupees(totalPaise);
+      expense.totalPaise = totalPaise;
+      expense.currency = "INR";
       expense.splits = finalSplits;
       expense.description = description;
       expense.location = location;
@@ -667,7 +682,7 @@ export const updateExpense = async ({
     socketManager.sendToRoom(
       `group:${updatedExpense.group}`,
       "expense_updated",
-      updatedExpense
+      serializeExpense(updatedExpense),
     );
   } else {
     const participants = new Set([
@@ -677,7 +692,11 @@ export const updateExpense = async ({
     ]);
 
     participants.forEach((uid) => {
-      socketManager.sendToUser(uid, "expense_updated", updatedExpense);
+      socketManager.sendToUser(
+        uid,
+        "expense_updated",
+        serializeExpense(updatedExpense),
+      );
     });
   }
 
@@ -926,7 +945,7 @@ export const fetchExpenseDetails = async ({ userId, expenseId }) => {
       name: split.user.name,
       username: split.user.username,
       avatar: split.user.avatar,
-      amount: split.amount,
+      amount: paiseToRupees(split.amountPaise),
       isPayer,
       isMe,
       responseStatus: isPayer ? "accepted" : split.status, // payer auto-accepted
@@ -941,7 +960,7 @@ export const fetchExpenseDetails = async ({ userId, expenseId }) => {
     id: expense._id,
     title: expense.description || "Expense",
     category: expense.category || "other",
-    totalAmount: expense.totalAmount,
+    totalAmount: paiseToRupees(expense.totalPaise),
     date: expense.date || expense.createdAt,
     paidBy: {
       id: expense.paidBy._id,

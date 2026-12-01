@@ -5,6 +5,7 @@ import * as expenseService from "../modules/expenses/expense.service.js";
 import Group from "../models/Group.model.js";
 import User from "../models/User.model.js";
 import Expense from "../models/Expense.model.js";
+import { formatRupees } from "../utils/money.js";
 
 dotenv.config();
 
@@ -41,7 +42,7 @@ const runTests = async () => {
 
     const newExpense = await groupService.createGroupExpense(payer._id, group._id, expensePayload);
     console.log(`[SUCCESS] Group expense created successfully. ID: ${newExpense._id}`);
-    console.log(`Total amount: ₹${newExpense.totalAmount}`);
+    console.log(`Total amount: ₹${formatRupees(newExpense.totalPaise)}`);
     console.log("Splits:", newExpense.splits);
 
     // 3. Edit the group expense
@@ -59,7 +60,7 @@ const runTests = async () => {
 
     const updatedExpense = await expenseService.updateExpense(editPayload);
     console.log(`[SUCCESS] Group expense updated successfully.`);
-    console.log(`Updated amount: ₹${updatedExpense.totalAmount}`);
+    console.log(`Updated amount: ₹${formatRupees(updatedExpense.totalPaise)}`);
     console.log(`Updated description: "${updatedExpense.description}"`);
     console.log("Updated Splits (payer share automatically recalculated):", updatedExpense.splits);
 

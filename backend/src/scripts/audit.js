@@ -5,6 +5,7 @@ import Settlement from "../models/Settlement.model.js";
 import Friendship from "../models/Friendship.model.js";
 import User from "../models/User.model.js";
 import { calculateFriendBalance, calculateDashboardSummary, calculateNetBalances } from "../utils/balanceUtils.js";
+import { add, formatRupees } from "../utils/money.js";
 
 dotenv.config({ path: "./.env" });
 
@@ -37,15 +38,15 @@ async function run() {
     expenses.forEach((e) => {
       const payerId = e.paidBy._id.toString();
       const payerName = e.paidBy.username;
-      console.log(`- Expense "${e.description}" (${e._id}): paidBy=${payerName} (${payerId}), amount=${e.totalAmount}`);
+      console.log(`- Expense "${e.description}" (${e._id}): paidBy=${payerName} (${payerId}), amount=₹${formatRupees(e.totalPaise)}`);
       e.splits.forEach(s => {
-        console.log(`  split: user=${s.user.username} (${s.user._id}), amount=${s.amount}, status=${s.status}`);
+        console.log(`  split: user=${s.user.username} (${s.user._id}), amount=₹${formatRupees(s.amountPaise)}, status=${s.status}`);
       });
     });
 
     console.log("\nSETTLEMENTS DETAILS:");
     settlements.forEach((s) => {
-      console.log(`- Settlement (${s._id}): from=${s.from.username}, to=${s.to.username}, amount=${s.amount}, status=${s.status}`);
+      console.log(`- Settlement (${s._id}): from=${s.from.username}, to=${s.to.username}, amount=₹${formatRupees(s.amountPaise)}, status=${s.status}`);
     });
 
     console.log("\n--- CALCULATING DASHBOARD SUMMARY ---");
@@ -106,8 +107,8 @@ async function run() {
       console.log(`Expenses Count: ${friendExpenses.length}`);
       console.log(`Settlements Count: ${friendSettlements.length}`);
       
-      let expenseTheyOwe = 0;
-      let expenseYouOwe = 0;
+      let expenseTheyOwePaise = 0;
+      let expenseYouOwePaise = 0;
       friendExpenses.forEach((e) => {
         const payerId = e.paidBy._id.toString();
         const paidByMe = payerId === me;
@@ -115,31 +116,31 @@ async function run() {
           if (split.status !== "accepted") return;
           const splitUserId = split.user._id.toString();
           if (paidByMe && splitUserId === friendId) {
-            expenseTheyOwe += split.amount;
-            console.log(`  Expense "${e.description}": ${split.user.username} owes me ${split.amount} (accepted)`);
+            expenseTheyOwePaise = add(expenseTheyOwePaise, split.amountPaise);
+            console.log(`  Expense "${e.description}": ${split.user.username} owes me ₹${formatRupees(split.amountPaise)} (accepted)`);
           } else if (!paidByMe && splitUserId === me) {
-            expenseYouOwe += split.amount;
-            console.log(`  Expense "${e.description}": I owe ${e.paidBy.username} ${split.amount} (accepted)`);
+            expenseYouOwePaise = add(expenseYouOwePaise, split.amountPaise);
+            console.log(`  Expense "${e.description}": I owe ${e.paidBy.username} ₹${formatRupees(split.amountPaise)} (accepted)`);
           }
         });
       });
 
-      let settledByMe = 0;
-      let settledByFriend = 0;
+      let settledByMePaise = 0;
+      let settledByFriendPaise = 0;
       friendSettlements.forEach((s) => {
         if (s.status !== "accepted") return;
         const fromId = s.from._id.toString();
         const toId = s.to._id.toString();
         if (fromId === me && toId === friendId) {
-          settledByMe += s.amount;
-          console.log(`  Settlement paid by me: ${s.amount}`);
+          settledByMePaise = add(settledByMePaise, s.amountPaise);
+          console.log(`  Settlement paid by me: ₹${formatRupees(s.amountPaise)}`);
         } else if (fromId === friendId && toId === me) {
-          settledByFriend += s.amount;
-          console.log(`  Settlement paid by friend: ${s.amount}`);
+          settledByFriendPaise = add(settledByFriendPaise, s.amountPaise);
+          console.log(`  Settlement paid by friend: ₹${formatRupees(s.amountPaise)}`);
         }
       });
 
-      console.log(`  SUMS: expenseTheyOwe=${expenseTheyOwe}, settledByFriend=${settledByFriend}, expenseYouOwe=${expenseYouOwe}, settledByMe=${settledByMe}`);
+      console.log(`  SUMS: expenseTheyOwe=₹${formatRupees(expenseTheyOwePaise)}, settledByFriend=₹${formatRupees(settledByFriendPaise)}, expenseYouOwe=₹${formatRupees(expenseYouOwePaise)}, settledByMe=₹${formatRupees(settledByMePaise)}`);
       const { youOwe, theyOwe, netBalance } = calculateFriendBalance(me, friendId, friendExpenses, friendSettlements);
       console.log(`  FINAL UNCAPPED BALANCES (from balanceUtils): youOwe=${youOwe}, theyOwe=${theyOwe}, netBalance=${netBalance}`);
     });

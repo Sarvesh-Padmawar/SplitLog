@@ -7,6 +7,9 @@ import { calculateFriendBalance, allocateSettlementsFIFO } from "../../utils/bal
 import { ApiError } from "../../utils/ApiError.js";
 import mongoose from "mongoose";
 import { incrementDashboardVersions } from "../../utils/dashboardVersion.js";
+import { formatRupees } from "../../utils/money.js";
+import { subtract } from "../../utils/money.js";
+import { rupeesToPaise } from "../expenses/expenseMoney.js";
 import {
   incrementGroupBalanceVersion,
   logGroupBalanceInvalidation,
@@ -18,13 +21,9 @@ import { emitNotificationCreated } from "../notifications/notification.delivery.
  */
 
 export const initiateSettlement = async ({ from, friendId, amount }) => {
-  const requestedAmount = Number(amount);
+  const requestedAmountPaise = rupeesToPaise(amount);
 
-  if (
-    !friendId ||
-    !Number.isFinite(requestedAmount) ||
-    requestedAmount <= 0
-  ) {
+  if (!friendId || requestedAmountPaise <= 0) {
     throw new ApiError(400, "Invalid settlement data");
   }
 
@@ -83,9 +82,9 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
         acceptedSettlements
       );
 
-      const outstandingBalance = Number(youOwe.toFixed(2));
+      const outstandingBalancePaise = rupeesToPaise(String(youOwe));
 
-      if (outstandingBalance <= 0) {
+      if (outstandingBalancePaise <= 0) {
         if (theyOwe > 0) {
           throw new ApiError(
             400,
@@ -97,10 +96,10 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
       }
 
       // Full settlement only. No partial settlement requests.
-      if (Math.abs(requestedAmount - outstandingBalance) > 0.01) {
+      if (requestedAmountPaise !== outstandingBalancePaise) {
         throw new ApiError(
           400,
-          `Full settlement required. Outstanding amount is ₹${outstandingBalance.toFixed(2)}`
+          `Full settlement required. Outstanding amount is ₹${formatRupees(outstandingBalancePaise)}`
         );
       }
 
@@ -130,10 +129,10 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
         });
 
       const allocations = [];
-      let remainingToAllocate = outstandingBalance;
+      let remainingToAllocatePaise = outstandingBalancePaise;
 
       for (const expense of eligibleExpenses) {
-        if (remainingToAllocate <= 0) break;
+        if (remainingToAllocatePaise <= 0) break;
 
         const split = expense.splits.find((item) => {
           const splitUserId = item.user._id
@@ -150,32 +149,31 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
 
         const expenseAllocation = allocationMap[expense._id.toString()];
 
-        const remainingDebt = expenseAllocation
-          ? Number(expenseAllocation.remainingAmount)
-          : Number(split.amount);
+        const remainingDebtPaise = expenseAllocation
+          ? expenseAllocation.remainingAmountPaise
+          : split.amountPaise;
 
-        if (remainingDebt <= 0) continue;
+        if (remainingDebtPaise <= 0) continue;
 
-        const allocatedAmount = Math.min(
-          remainingDebt,
-          remainingToAllocate
+        const allocatedAmountPaise = Math.min(
+          remainingDebtPaise,
+          remainingToAllocatePaise,
         );
 
-        const roundedAmount = Number(allocatedAmount.toFixed(2));
-
-        if (roundedAmount <= 0) continue;
+        if (allocatedAmountPaise <= 0) continue;
 
         allocations.push({
           expense: expense._id,
-          amount: roundedAmount,
+          amountPaise: allocatedAmountPaise,
         });
 
-        remainingToAllocate = Number(
-          (remainingToAllocate - roundedAmount).toFixed(2)
+        remainingToAllocatePaise = subtract(
+          remainingToAllocatePaise,
+          allocatedAmountPaise,
         );
       }
 
-      if (remainingToAllocate > 0.01) {
+      if (remainingToAllocatePaise > 0) {
         throw new ApiError(
           409,
           "Unable to allocate the full outstanding balance to eligible expenses"
@@ -212,7 +210,8 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
           {
             from,
             to: friendId,
-            amount: outstandingBalance,
+            amountPaise: outstandingBalancePaise,
+            currency: "INR",
             status: "pending",
             expenses: settlementExpenseIds,
             allocations,
@@ -237,7 +236,7 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
       sender: from,
       settlement: settlement._id,
       type: "settlement_request",
-      message: `${senderName} sent you a settlement request of ₹${settlement.amount}`,
+      message: `${senderName} sent you a settlement request of ₹${formatRupees(settlement.amountPaise)}`,
     });
     await emitNotificationCreated(notification);
   } catch (notifErr) {

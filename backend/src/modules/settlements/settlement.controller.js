@@ -5,6 +5,7 @@ import {
   validateSettlementActionInput,
   validateRejectSettlementInput,
 } from "./settlement.validators.js";
+import { serializeSettlement } from "../../utils/moneySerialization.js";
 
 /**
  * Controller endpoint to create/initiate a new settlement.
@@ -26,7 +27,7 @@ export const createSettlement = asyncHandler(async (req, res) => {
 
   return res.status(201).json({
     message: "Settlement request sent",
-    settlement,
+    settlement: serializeSettlement(settlement),
   });
 });
 
@@ -48,7 +49,7 @@ export const acceptSettlement = asyncHandler(async (req, res) => {
 
   return res.status(200).json({
     message: "Settlement accepted successfully",
-    settlement,
+    settlement: serializeSettlement(settlement),
   });
 });
 
@@ -71,6 +72,6 @@ export const rejectSettlement = asyncHandler(async (req, res) => {
 
   return res.status(200).json({
     message: "Settlement rejected successfully",
-    settlement,
+    settlement: serializeSettlement(settlement),
   });
 });

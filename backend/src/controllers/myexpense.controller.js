@@ -1,6 +1,7 @@
 import Expense from "../models/Expense.model.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { getPaginationParams, buildPaginationMeta, buildPaginatedResponse } from "../utils/pagination.js";
+import { serializeExpense } from "../utils/moneySerialization.js";
 
 export const getMyExpenses = asyncHandler(async (req, res) => {
   const me = req.user.toString();
@@ -25,5 +26,7 @@ export const getMyExpenses = asyncHandler(async (req, res) => {
 
   const meta = buildPaginationMeta(totalItems, page, limit);
 
-  res.status(200).json(buildPaginatedResponse(expenses, meta));
+  res.status(200).json(
+    buildPaginatedResponse(expenses.map(serializeExpense), meta),
+  );
 });

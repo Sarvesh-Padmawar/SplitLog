@@ -187,7 +187,7 @@ describe("client service errors reach HTTP responses", () => {
       {
         _id: "64a000000000000000000004",
         paidBy: creatorId,
-        splits: [{ user: memberId, amount: 100, status: "accepted" }],
+        splits: [{ user: memberId, amountPaise: 10000, status: "accepted" }],
       },
     ]);
     mocks.settlementFind.mockResolvedValue([]);

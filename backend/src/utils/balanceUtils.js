@@ -1,3 +1,9 @@
+import { add, subtract } from "./money.js";
+import {
+  paiseToRupees,
+  rupeesToPaise,
+} from "../modules/expenses/expenseMoney.js";
+
 /**
  * Centralized Balance Utilities
  * Provides pure, predictable functions to calculate balances, settlements, and dashboard summaries.
@@ -7,18 +13,6 @@
  */
 
 /**
- * Floating point safe rounding to 2 decimal places.
- * Crucial to prevent standard javascript floating-point drift in ledger totals.
- *
- * @param {number} val - Input currency value
- * @returns {number} - Rounded currency value
- */
-export const roundCurrency = (val) => {
-  if (typeof val !== "number" || isNaN(val)) return 0;
-  return Number(Math.round(val + "e+2") + "e-2");
-};
-
-/**
  * Checks and asserts strict accounting invariants for a normalized ledger state.
  * Throws errors if any inconsistencies (like simultaneous owe and receive states) are found.
  *
@@ -26,17 +20,30 @@ export const roundCurrency = (val) => {
  * @param {number} theyOwe - Friend's debt to me
  * @param {number} netBalance - Final normalized net balance
  */
-export const assertLedgerInvariants = (youOwe, theyOwe, netBalance) => {
+export const assertLedgerInvariants = (
+  youOwePaise,
+  theyOwePaise,
+  netBalancePaise,
+) => {
   // Invariant 1: No negative double states (cannot owe and receive from same friend simultaneously after normalization)
-  if (youOwe > 0 && theyOwe > 0) {
-    throw new Error(`Ledger Invariant Violation: Negative double-state! User simultaneously owes (${youOwe}) and is owed (${theyOwe}) by the same friend!`);
+  if (youOwePaise > 0 && theyOwePaise > 0) {
+    throw new Error(`Ledger Invariant Violation: Negative double-state! User simultaneously owes (${youOwePaise}) and is owed (${theyOwePaise}) paise by the same friend!`);
   }
-  // Invariant 2: Balance must exactly match theyOwe - youOwe (allowance for tiny float offsets handled by rounding)
-  const expectedBalance = roundCurrency(theyOwe - youOwe);
-  if (Math.abs(netBalance - expectedBalance) > 0.01) {
-    throw new Error(`Ledger Invariant Violation: Mathematical asymmetry! netBalance (${netBalance}) !== theyOwe - youOwe (${expectedBalance})`);
+  const expectedBalancePaise = subtract(theyOwePaise, youOwePaise);
+  if (netBalancePaise !== expectedBalancePaise) {
+    throw new Error(`Ledger Invariant Violation: Mathematical asymmetry! netBalance (${netBalancePaise}) !== theyOwe - youOwe (${expectedBalancePaise}) paise`);
   }
 };
+
+export const signedPaiseToRupees = (amountPaise) =>
+  amountPaise < 0
+    ? -paiseToRupees(-amountPaise)
+    : paiseToRupees(amountPaise);
+
+export const signedRupeesToPaise = (amount) =>
+  amount < 0
+    ? -rupeesToPaise(String(-amount))
+    : rupeesToPaise(String(amount));
 
 /**
  * Filters out orphan/deleted-expense settlements to prevent leakage into active calculations.
@@ -89,7 +96,7 @@ export const getExplicitExpenseAllocation = (settlement, expenseId) => {
     (item) => getId(item.expense) === getId(expenseId)
   );
 
-  return allocation ? Number(allocation.amount) : 0;
+  return allocation ? allocation.amountPaise : 0;
 };
 
 
@@ -154,8 +161,8 @@ export const buildSettledExpenseIds = (settlements) => {
  * @returns {Object} - { youOwe, theyOwe, netBalance }
  */
 export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
-  let expenseTheyOwe = 0;
-  let expenseYouOwe = 0;
+  let expenseTheyOwePaise = 0;
+  let expenseYouOwePaise = 0;
 
   // 1 Sum accepted splits from expenses
   expenses.forEach((expense) => {
@@ -171,9 +178,15 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
       const splitUserId = split.user._id ? split.user._id.toString() : split.user.toString();
 
       if (paidByFriend && splitUserId === me) {
-        expenseYouOwe += split.amount; // Friend paid, I split -> I owe friend
+        expenseYouOwePaise = add(
+          expenseYouOwePaise,
+          split.amountPaise,
+        );
       } else if (paidByMe && splitUserId === friendId) {
-        expenseTheyOwe += split.amount; // I paid, friend splits -> friend owes me
+        expenseTheyOwePaise = add(
+          expenseTheyOwePaise,
+          split.amountPaise,
+        );
       }
     });
   });
@@ -184,8 +197,8 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
   // 2Sum accepted active settlements
 
 // 2 Sum accepted settlements using exact allocations when available.
-  let settledByMe = 0;
-  let settledByFriend = 0;
+  let settledByMePaise = 0;
+  let settledByFriendPaise = 0;
 
   const activeExpenseIds = new Set(expenses.map((e) => getId(e._id)));
 
@@ -200,7 +213,7 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
 
     if (!paidByMe && !paidByFriend) return;
 
-    let applicableAmount = 0;
+    let applicableAmountPaise = 0;
 
     if (
       Array.isArray(settlement.allocations) &&
@@ -211,38 +224,40 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
         const expenseId = getId(allocation.expense);
 
         if (activeExpenseIds.has(expenseId)) {
-          applicableAmount += Number(allocation.amount) || 0;
+          applicableAmountPaise = add(
+            applicableAmountPaise,
+            allocation.amountPaise,
+          );
         }
       });
     } else {
       // Legacy settlements: retain the previous total-amount behavior.
-      applicableAmount = Number(settlement.amount) || 0;
+      applicableAmountPaise = settlement.amountPaise;
     }
 
     if (paidByMe) {
-      settledByMe += applicableAmount;
+      settledByMePaise = add(settledByMePaise, applicableAmountPaise);
     } else {
-      settledByFriend += applicableAmount;
+      settledByFriendPaise = add(
+        settledByFriendPaise,
+        applicableAmountPaise,
+      );
     }
   });
-
-  settledByMe = roundCurrency(settledByMe);
-  settledByFriend = roundCurrency(settledByFriend);
-
 
   // Optional debug audit mode (LEDGER_DEBUG=true)
   if (process.env.LEDGER_DEBUG === "true") {
     console.log(`[LEDGER_DEBUG] [calculateFriendBalance] me=${me} friend=${friendId}`);
-    console.log(`  - Gross expenseTheyOwe: ${expenseTheyOwe}`);
-    console.log(`  - Gross expenseYouOwe: ${expenseYouOwe}`);
+    console.log(`  - Gross expenseTheyOwePaise: ${expenseTheyOwePaise}`);
+    console.log(`  - Gross expenseYouOwePaise: ${expenseYouOwePaise}`);
     console.log(`  - Filtered activeSettlements count: ${activeSettlements.length} (out of ${settlements.length})`);
-    console.log(`  - settledByMe (my active payments): ${settledByMe}`);
-    console.log(`  - settledByFriend (friend active payments): ${settledByFriend}`);
+    console.log(`  - settledByMePaise: ${settledByMePaise}`);
+    console.log(`  - settledByFriendPaise: ${settledByFriendPaise}`);
   }
 
   // 3Symmetric Uncapped Ledger Offset with zero-expense safeguard:
   // If no active expenses exist, both sides owe exactly 0. This prevents phantom balances on orphan settlements.
-  if (expenseTheyOwe === 0 && expenseYouOwe === 0) {
+  if (expenseTheyOwePaise === 0 && expenseYouOwePaise === 0) {
     if (process.env.LEDGER_DEBUG === "true") {
       console.log(`  - No active expenses: returning zero balances.`);
     }
@@ -254,34 +269,32 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
   }
 
   // Compute uncapped net friend balance (positive means they owe me, negative means I owe them)
-  const netFriendBalance = roundCurrency(
-    (expenseTheyOwe - settledByFriend) - (expenseYouOwe - settledByMe)
+  const netFriendBalancePaise = subtract(
+    subtract(expenseTheyOwePaise, settledByFriendPaise),
+    subtract(expenseYouOwePaise, settledByMePaise),
   );
 
-  let youOwe = 0;
-  let theyOwe = 0;
-
-  if (netFriendBalance > 0) {
-    theyOwe = netFriendBalance;
-  } else if (netFriendBalance < 0) {
-    youOwe = Math.abs(netFriendBalance);
-  }
-
-  youOwe = roundCurrency(youOwe);
-  theyOwe = roundCurrency(theyOwe);
-  const roundedNet = roundCurrency(netFriendBalance);
+  const youOwePaise =
+    netFriendBalancePaise < 0 ? -netFriendBalancePaise : 0;
+  const theyOwePaise = netFriendBalancePaise > 0
+    ? netFriendBalancePaise
+    : 0;
 
   if (process.env.LEDGER_DEBUG === "true") {
-    console.log(`  - Final normalized outstandings: youOwe=${youOwe}, theyOwe=${theyOwe}, netBalance=${roundedNet}`);
+    console.log(`  - Final normalized outstandings (paise): youOwe=${youOwePaise}, theyOwe=${theyOwePaise}, netBalance=${netFriendBalancePaise}`);
   }
 
   // Assert accounting invariants
-  assertLedgerInvariants(youOwe, theyOwe, roundedNet);
+  assertLedgerInvariants(
+    youOwePaise,
+    theyOwePaise,
+    netFriendBalancePaise,
+  );
 
   return {
-    youOwe,
-    theyOwe,
-    netBalance: roundedNet,
+    youOwe: paiseToRupees(youOwePaise),
+    theyOwe: paiseToRupees(theyOwePaise),
+    netBalance: signedPaiseToRupees(netFriendBalancePaise),
   };
 };
 
@@ -355,10 +368,10 @@ export const calculateNetBalances = (me, friendships, expenses, settlements) => 
  * @returns {Object} - Dashboard summary totals
  */
 export const calculateDashboardSummary = (me, expenses, settlements, monthStart) => {
-  let youOwe = 0;
-  let youGet = 0;
-  let thisMonth = 0;
-  let youPaid = 0;
+  let youOwePaise = 0;
+  let youGetPaise = 0;
+  let thisMonthPaise = 0;
+  let youPaidPaise = 0;
 
   // 1 Find all unique friend IDs involved in any transactions
   const friendIds = new Set();
@@ -395,10 +408,11 @@ export const calculateDashboardSummary = (me, expenses, settlements, monthStart)
     });
 
     const { netBalance } = calculateFriendBalance(me, friendId, friendExpenses, friendSettlements);
-    if (netBalance > 0) {
-      youGet += netBalance;
-    } else if (netBalance < 0) {
-      youOwe += Math.abs(netBalance);
+    const netBalancePaise = signedRupeesToPaise(netBalance);
+    if (netBalancePaise > 0) {
+      youGetPaise = add(youGetPaise, netBalancePaise);
+    } else if (netBalancePaise < 0) {
+      youOwePaise = add(youOwePaise, -netBalancePaise);
     }
   });
 
@@ -426,25 +440,30 @@ export const calculateDashboardSummary = (me, expenses, settlements, monthStart)
 
     if (isThisMonth) {
       if (isSelfExpense) {
-        thisMonth += expense.totalAmount;
+        thisMonthPaise = add(thisMonthPaise, expense.totalPaise);
       } else if (paidByMe) {
-        thisMonth += mySplit ? mySplit.amount : 0; // Personal spending share
+        thisMonthPaise = add(
+          thisMonthPaise,
+          mySplit ? mySplit.amountPaise : 0,
+        );
       } else if (!paidByMe && mySplit && mySplit.status === "accepted") {
-        thisMonth += mySplit.amount; // Personal spending share
+        thisMonthPaise = add(thisMonthPaise, mySplit.amountPaise);
       }
 
       if (paidByMe && (isSelfExpense || !allFriendSplitsRejectedOrPending)) {
-        youPaid += expense.totalAmount;
+        youPaidPaise = add(youPaidPaise, expense.totalPaise);
       }
     }
   });
 
   return {
-    netBalance: Number((youGet - youOwe).toFixed(2)),
-    youOwe: Number(youOwe.toFixed(2)),
-    youGet: Number(youGet.toFixed(2)),
-    thisMonth: Number(thisMonth.toFixed(2)),
-    youPaid: Number(youPaid.toFixed(2)),
+    netBalance: signedPaiseToRupees(
+      subtract(youGetPaise, youOwePaise),
+    ),
+    youOwe: paiseToRupees(youOwePaise),
+    youGet: paiseToRupees(youGetPaise),
+    thisMonth: paiseToRupees(thisMonthPaise),
+    youPaid: paiseToRupees(youPaidPaise),
   };
 };
 
@@ -456,15 +475,15 @@ export const calculateDashboardSummary = (me, expenses, settlements, monthStart)
  * @param {string} friendId - Target friend ID string
  * @param {Array} expenses - All expenses between me and this friend
  * @param {Array} settlements - All accepted settlements between me and this friend
- * @returns {Object} - Mapping of { expenseId: { paidAmount, remainingAmount, status } }
+ * @returns {Object} - Mapping of paise amounts and status by expense ID
  */
 
 export const allocateSettlementsFIFO = (me, friendId, expenses, settlements) => {
   const activeSettlements = filterActiveSettlements(settlements, expenses);
 
   // Legacy settlements still need FIFO allocation.
-  let legacySettledToMePool = 0;
-  let legacySettledToFriendPool = 0;
+  let legacySettledToMePoolPaise = 0;
+  let legacySettledToFriendPoolPaise = 0;
 
   // New settlements have exact per-expense allocations.
   const settledToMeByExpense = new Map();
@@ -486,9 +505,9 @@ export const allocateSettlementsFIFO = (me, friendId, expenses, settlements) => 
     if (hasExplicitAllocations) {
       settlement.allocations.forEach((allocation) => {
         const expenseId = getId(allocation.expense);
-        const amount = roundCurrency(Number(allocation.amount));
+        const amountPaise = allocation.amountPaise;
 
-        if (!expenseId || amount <= 0) return;
+        if (!expenseId || amountPaise <= 0) return;
 
         const targetMap = friendPaidMe
           ? settledToMeByExpense
@@ -496,15 +515,21 @@ export const allocateSettlementsFIFO = (me, friendId, expenses, settlements) => 
 
         targetMap.set(
           expenseId,
-          roundCurrency((targetMap.get(expenseId) || 0) + amount)
+          add(targetMap.get(expenseId) || 0, amountPaise),
         );
       });
     } else {
       // Backward compatibility: old settlements have no exact allocations.
       if (friendPaidMe) {
-        legacySettledToMePool += settlement.amount;
+        legacySettledToMePoolPaise = add(
+          legacySettledToMePoolPaise,
+          settlement.amountPaise,
+        );
       } else {
-        legacySettledToFriendPool += settlement.amount;
+        legacySettledToFriendPoolPaise = add(
+          legacySettledToFriendPoolPaise,
+          settlement.amountPaise,
+        );
       }
     }
   });
@@ -529,8 +554,8 @@ export const allocateSettlementsFIFO = (me, friendId, expenses, settlements) => 
 
     if (!split) {
       allocationMap[expenseId] = {
-        paidAmount: 0,
-        remainingAmount: 0,
+        paidAmountPaise: 0,
+        remainingAmountPaise: 0,
         status: "none",
       };
       return;
@@ -538,8 +563,8 @@ export const allocateSettlementsFIFO = (me, friendId, expenses, settlements) => 
 
     if (split.status === "rejected") {
       allocationMap[expenseId] = {
-        paidAmount: 0,
-        remainingAmount: split.amount,
+        paidAmountPaise: 0,
+        remainingAmountPaise: split.amountPaise,
         status: "rejected",
       };
       return;
@@ -547,59 +572,64 @@ export const allocateSettlementsFIFO = (me, friendId, expenses, settlements) => 
 
     if (split.status === "pending") {
       allocationMap[expenseId] = {
-        paidAmount: 0,
-        remainingAmount: split.amount,
+        paidAmountPaise: 0,
+        remainingAmountPaise: split.amountPaise,
         status: "pending",
       };
       return;
     }
 
-    const originalDebt = roundCurrency(Number(split.amount));
+    const originalDebtPaise = split.amountPaise;
 
     // Explicit allocation for this expense and direction.
     const explicitMap = paidByMe
       ? settledToMeByExpense
       : settledToFriendByExpense;
 
-    const explicitPaid = Math.min(
-      originalDebt,
+    const explicitPaidPaise = Math.min(
+      originalDebtPaise,
       explicitMap.get(expenseId) || 0
     );
 
     // Legacy FIFO allocation applies only to the remaining debt.
-    const legacyPool = paidByMe
-      ? legacySettledToMePool
-      : legacySettledToFriendPool;
+    const legacyPoolPaise = paidByMe
+      ? legacySettledToMePoolPaise
+      : legacySettledToFriendPoolPaise;
 
-    const legacyPaid = Math.min(
-      roundCurrency(originalDebt - explicitPaid),
-      legacyPool
+    const legacyPaidPaise = Math.min(
+      subtract(originalDebtPaise, explicitPaidPaise),
+      legacyPoolPaise,
     );
 
     if (paidByMe) {
-      legacySettledToMePool = roundCurrency(
-        legacySettledToMePool - legacyPaid
+      legacySettledToMePoolPaise = subtract(
+        legacySettledToMePoolPaise,
+        legacyPaidPaise,
       );
     } else {
-      legacySettledToFriendPool = roundCurrency(
-        legacySettledToFriendPool - legacyPaid
+      legacySettledToFriendPoolPaise = subtract(
+        legacySettledToFriendPoolPaise,
+        legacyPaidPaise,
       );
     }
 
-    const paidAmount = roundCurrency(explicitPaid + legacyPaid);
-    const remainingAmount = roundCurrency(originalDebt - paidAmount);
+    const paidAmountPaise = add(explicitPaidPaise, legacyPaidPaise);
+    const remainingAmountPaise = subtract(
+      originalDebtPaise,
+      paidAmountPaise,
+    );
 
     let status = "open";
 
-    if (remainingAmount <= 0) {
+    if (remainingAmountPaise === 0) {
       status = "settled";
-    } else if (paidAmount > 0) {
+    } else if (paidAmountPaise > 0) {
       status = "partially_settled";
     }
 
     allocationMap[expenseId] = {
-      paidAmount,
-      remainingAmount: Math.max(0, remainingAmount),
+      paidAmountPaise,
+      remainingAmountPaise,
       status,
     };
   });
@@ -684,31 +714,32 @@ export const deriveExpenseStatus = (me, expense, allocationsByFriend = {}) => {
       const friendId = getUid(split);
       const allocation = allocationsByFriend[friendId];
 
-      const paidAmount = Math.min(
-        Number(split.amount) || 0,
-        Number(allocation?.paidAmount) || 0
+      const paidAmountPaise = Math.min(
+        split.amountPaise,
+        allocation?.paidAmountPaise || 0,
       );
 
-      const remainingAmount = roundCurrency(
-        Number(split.amount) - paidAmount
+      const remainingAmountPaise = subtract(
+        split.amountPaise,
+        paidAmountPaise,
       );
 
-      if (paidAmount > 0) hasAnyPayment = true;
-      if (remainingAmount <= 0) settledFriends++;
+      if (paidAmountPaise > 0) hasAnyPayment = true;
+      if (remainingAmountPaise === 0) settledFriends++;
     });
   } else {
     const mySplit = expense.splits.find((split) => getUid(split) === me);
     const myAllocation = allocationsByFriend[me];
 
     if (mySplit?.status === "accepted") {
-      const myAmount = Number(mySplit.amount) || 0;
-      const paidAmount = Math.min(
-        myAmount,
-        Number(myAllocation?.paidAmount) || 0
+      const myAmountPaise = mySplit.amountPaise;
+      const paidAmountPaise = Math.min(
+        myAmountPaise,
+        myAllocation?.paidAmountPaise || 0,
       );
 
-      if (paidAmount > 0) hasAnyPayment = true;
-      if (roundCurrency(myAmount - paidAmount) <= 0) {
+      if (paidAmountPaise > 0) hasAnyPayment = true;
+      if (subtract(myAmountPaise, paidAmountPaise) === 0) {
         settledFriends = 1;
       }
     }
@@ -726,15 +757,15 @@ export const deriveExpenseStatus = (me, expense, allocationsByFriend = {}) => {
     const mySplit = expense.splits.find((split) => getUid(split) === me);
 
     if (mySplit?.status === "accepted") {
-      const myAmount = Number(mySplit.amount) || 0;
-      const paidAmount = Math.min(
-        myAmount,
-        Number(allocationsByFriend[me]?.paidAmount) || 0
+      const myAmountPaise = mySplit.amountPaise;
+      const paidAmountPaise = Math.min(
+        myAmountPaise,
+        allocationsByFriend[me]?.paidAmountPaise || 0,
       );
 
-      if (roundCurrency(myAmount - paidAmount) <= 0) {
+      if (subtract(myAmountPaise, paidAmountPaise) === 0) {
         status = "settled";
-      } else if (paidAmount > 0) {
+      } else if (paidAmountPaise > 0) {
         status = "partially_settled";
       }
     }

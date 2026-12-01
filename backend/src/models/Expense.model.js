@@ -6,10 +6,14 @@ const splitSchema=new mongoose.Schema({
         ref:"User",
         required:true,
     },
-    amount:{
+    amountPaise:{
         type:Number,
         required:true,
         min:0,
+        validate: {
+          validator: Number.isSafeInteger,
+          message: "Split amount must be a safe integer number of paise.",
+        },
     },
     status: {
       type: String,
@@ -28,10 +32,20 @@ const expenseSchema = new mongoose.Schema(
       required: true,
     },
 
-    totalAmount: {
+    totalPaise: {
       type: Number,
       required: true,
       min: 0,
+      validate: {
+        validator: Number.isSafeInteger,
+        message: "Expense total must be a safe integer number of paise.",
+      },
+    },
+    currency: {
+      type: String,
+      enum: ["INR"],
+      default: "INR",
+      required: true,
     },
     settlementLockVersion: {
       type: Number,

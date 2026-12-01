@@ -7,6 +7,7 @@ import {
   buildPaginatedResponse,
 } from "../../utils/pagination.js";
 import { ApiError } from "../../utils/ApiError.js";
+import { serializeMoneyPayload } from "../../utils/moneySerialization.js";
 import mongoose from "mongoose";
 import { incrementDashboardVersions } from "../../utils/dashboardVersion.js";
 import {
@@ -25,8 +26,8 @@ export const fetchNotificationsList = async ({ userId, queryParams }) => {
 
   const notifications = await Notification.find(query)
     .populate("sender", "name username avatar")
-    .populate("expense", "totalAmount description category")
-    .populate("settlement", "amount status from to")
+    .populate("expense", "totalPaise currency description category")
+    .populate("settlement", "amountPaise currency status from to")
     .sort({ createdAt: -1 })
     .skip(skip)
     .limit(limit);
@@ -37,7 +38,10 @@ export const fetchNotificationsList = async ({ userId, queryParams }) => {
   });
 
   const meta = buildPaginationMeta(totalItems, page, limit);
-  const response = buildPaginatedResponse(notifications, meta);
+  const response = buildPaginatedResponse(
+    notifications.map(serializeMoneyPayload),
+    meta,
+  );
 
   return {
     ...response,

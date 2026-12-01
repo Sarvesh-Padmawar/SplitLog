@@ -5,6 +5,11 @@ import User from "../models/User.model.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { calculateNetBalances, calculateFriendBalance, allocateSettlementsFIFO } from "../utils/balanceUtils.js";
+import { paiseToRupees } from "../modules/expenses/expenseMoney.js";
+import {
+  serializeExpense,
+  serializeSettlement,
+} from "../utils/moneySerialization.js";
 
 /* ─── GET /api/ledger ─────────────────────────────────────────── */
 export const getLedger = asyncHandler(async (req, res) => {
@@ -73,7 +78,7 @@ export const getLedgerWithFriend = asyncHandler(async (req, res) => {
         { from: friendId, to: me },
       ],
     })
-      .populate("expenses", "description category totalAmount createdAt paidBy splits")
+      .populate("expenses", "description category totalPaise currency createdAt paidBy splits")
       .sort({ createdAt: -1 });
 
     // 4️⃣ Filter accepted settlements for balance calculations and FIFO allocation
@@ -96,10 +101,17 @@ export const getLedgerWithFriend = asyncHandler(async (req, res) => {
         return uid === nonPayerId;
       });
 
-      const splitAmount = nonPayerSplit ? nonPayerSplit.amount : 0;
+      const splitAmountPaise = nonPayerSplit
+        ? nonPayerSplit.amountPaise
+        : 0;
+      const splitAmount = paiseToRupees(splitAmountPaise);
 
       // Extract FIFO computed details
-      const allocation = allocationMap[expense._id.toString()] || { paidAmount: 0, remainingAmount: splitAmount, status: "open" };
+      const allocation = allocationMap[expense._id.toString()] || {
+        paidAmountPaise: 0,
+        remainingAmountPaise: splitAmountPaise,
+        status: "open",
+      };
 
       // Map FIFO allocation to standard lifecycle statuses
       let finalStatus = allocation.status;
@@ -114,21 +126,31 @@ export const getLedgerWithFriend = asyncHandler(async (req, res) => {
       }
 
       return {
-        ...expense.toObject(),
+        ...serializeExpense(expense.toObject()),
         splitAmount,
-        paidAmount: finalStatus === "settled" ? splitAmount : (finalStatus === "partially_settled" ? allocation.paidAmount : 0),
-        remainingAmount: finalStatus === "settled" ? 0 : (finalStatus === "partially_settled" ? allocation.remainingAmount : splitAmount),
-        amount: expense.totalAmount,
+        paidAmount: finalStatus === "settled"
+          ? splitAmount
+          : finalStatus === "partially_settled"
+            ? paiseToRupees(allocation.paidAmountPaise)
+            : 0,
+        remainingAmount: finalStatus === "settled"
+          ? 0
+          : finalStatus === "partially_settled"
+            ? paiseToRupees(allocation.remainingAmountPaise)
+            : splitAmount,
+        amount: paiseToRupees(expense.totalPaise),
         status: finalStatus,
       };
     }).sort((a, b) => new Date(b.date || b.createdAt) - new Date(a.date || a.createdAt));
 
     res.status(200).json({
       friend,
-      youOwe: Number(youOwe.toFixed(2)),
-      theyOwe: Number(theyOwe.toFixed(2)),
-      netBalance: Number(netBalance.toFixed(2)),
+      youOwe,
+      theyOwe,
+      netBalance,
       expenses: allExpenses,
-      settlements: settlements.filter((s) => s.status === "accepted"),
+      settlements: settlements
+        .filter((s) => s.status === "accepted")
+        .map(serializeSettlement),
     });
 });

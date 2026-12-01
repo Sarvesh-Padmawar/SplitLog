@@ -2,7 +2,7 @@ import Friendship from "../../models/Friendship.model.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { sum, subtract } from "../../utils/money.js";
 import { allocate } from "./splitEngine.js";
-import { paiseToRupees, rupeesToPaise } from "./expenseMoney.js";
+import { rupeesToPaise } from "./expenseMoney.js";
 
 export const buildSplits = async ({
   paidBy,
@@ -104,7 +104,7 @@ export const buildSplits = async ({
     )
     .map(({ userId, amountPaise }) => ({
       user: userById.get(userId),
-      amount: paiseToRupees(amountPaise),
+      amountPaise,
       status: userId === payerId ? "accepted" : "pending",
     }));
 };

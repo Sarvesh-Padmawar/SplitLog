@@ -1,6 +1,7 @@
 import * as notificationService from "./notification.service.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import { validateSettlementResponseInput } from "./notification.validators.js";
+import { serializeSettlement } from "../../utils/moneySerialization.js";
 
 /**
  * Controller endpoint to retrieve paginated user notifications.
@@ -71,6 +72,6 @@ export const respondToSettlement = asyncHandler(async (req, res) => {
 
   return res.status(200).json({
     message: `Settlement ${status} successfully`,
-    settlement,
+    settlement: serializeSettlement(settlement),
   });
 });

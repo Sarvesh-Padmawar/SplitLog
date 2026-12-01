@@ -1,6 +1,4 @@
 import {
-  roundCurrency,
-  assertLedgerInvariants,
   filterActiveSettlements,
   calculateFriendBalance,
   calculateDashboardSummary,
@@ -9,7 +7,7 @@ import {
 
 // Utility to assert absolute correctness in tests
 function assertEquals(actual, expected, message) {
-  if (Math.abs(actual - expected) > 0.001) {
+  if (actual !== expected) {
     throw new Error(`Assertion Failed: ${message}. Expected ${expected}, got ${actual}`);
   }
 }
@@ -40,13 +38,13 @@ try {
     {
       _id: "exp_1",
       description: "Dinner",
-      totalAmount: 300,
+      totalPaise: 30000,
       paidBy: meA,
       date: new Date(),
       splits: [
-        { user: meA, amount: 100, status: "accepted" },
-        { user: meB, amount: 100, status: "accepted" },
-        { user: meC, amount: 100, status: "accepted" },
+        { user: meA, amountPaise: 10000, status: "accepted" },
+        { user: meB, amountPaise: 10000, status: "accepted" },
+        { user: meC, amountPaise: 10000, status: "accepted" },
       ],
     },
   ];
@@ -110,12 +108,12 @@ try {
     {
       _id: "exp_2",
       description: "Cab ride",
-      totalAmount: 100,
+      totalPaise: 10000,
       paidBy: meA,
       date: new Date(),
       splits: [
-        { user: meA, amount: 70, status: "accepted" },
-        { user: meB, amount: 30, status: "accepted" },
+        { user: meA, amountPaise: 7000, status: "accepted" },
+        { user: meB, amountPaise: 3000, status: "accepted" },
       ],
     },
   ];
@@ -141,7 +139,7 @@ try {
       _id: "set_1",
       from: meB,
       to: meA,
-      amount: 30,
+      amountPaise: 3000,
       status: "accepted",
       expenses: ["exp_1"],
     },
@@ -156,8 +154,8 @@ try {
   // Check FIFO allocation mapping
   const fifoT3 = allocateSettlementsFIFO(meA, meB, expensesT1, settlementsT3);
   console.log("  FIFO allocation map:", fifoT3);
-  assertEquals(fifoT3["exp_1"].paidAmount, 30, "FIFO: exp_1 paid amount should be 30");
-  assertEquals(fifoT3["exp_1"].remainingAmount, 70, "FIFO: exp_1 remaining amount should be 70");
+  assertEquals(fifoT3["exp_1"].paidAmountPaise, 3000, "FIFO: exp_1 paid amount should be 3000 paise");
+  assertEquals(fifoT3["exp_1"].remainingAmountPaise, 7000, "FIFO: exp_1 remaining amount should be 7000 paise");
   assertEquals(fifoT3["exp_1"].status, "partially_settled", "FIFO status should be partially_settled");
 
 
@@ -194,7 +192,7 @@ try {
       _id: "set_2",
       from: meB,
       to: meA,
-      amount: 120, // ₹20 overpayment
+      amountPaise: 12000, // ₹20 overpayment
       status: "accepted",
       expenses: ["exp_1"],
     },

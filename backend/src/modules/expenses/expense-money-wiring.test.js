@@ -111,10 +111,10 @@ const makeExpenseDocument = () => ({
   _id: expenseId,
   paidBy: payerId,
   group: groupId,
-  totalAmount: 10,
+  totalPaise: 1000,
   splits: [
-    { user: payerId, amount: 5, status: "accepted" },
-    { user: friendOneId, amount: 5, status: "pending" },
+    { user: payerId, amountPaise: 500, status: "accepted" },
+    { user: friendOneId, amountPaise: 500, status: "pending" },
   ],
   save: vi.fn().mockResolvedValue(undefined),
 });
@@ -157,13 +157,14 @@ describe("paise-exact expense split wiring", () => {
       ],
     });
 
-    expect(splits.map(({ user, amount }) => [user, amount])).toEqual([
-      [payerId, 33.34],
-      [friendOneId, 33.33],
-      [friendTwoId, 33.33],
+    expect(splits.map(({ user, amountPaise }) => [user, amountPaise])).toEqual([
+      [payerId, 3334],
+      [friendOneId, 3333],
+      [friendTwoId, 3333],
     ]);
-    expect(splits.reduce((total, split) => total + rupeesToPaise(split.amount), 0))
-      .toBe(10000);
+    expect(splits.reduce((total, split) => total + split.amountPaise, 0)).toBe(
+      10000,
+    );
   });
 
   it("rejects personal exact splits that do not sum to the total", async () => {
@@ -190,9 +191,10 @@ describe("paise-exact expense split wiring", () => {
       ],
     });
 
-    expect(splits[0]).toMatchObject({ user: payerId, amount: 33.34 });
-    expect(splits.reduce((total, split) => total + rupeesToPaise(split.amount), 0))
-      .toBe(10000);
+    expect(splits[0]).toMatchObject({ user: payerId, amountPaise: 3334 });
+    expect(splits.reduce((total, split) => total + split.amountPaise, 0)).toBe(
+      10000,
+    );
   });
 
   it("rejects personal split amounts with more than two decimals", async () => {
@@ -243,11 +245,11 @@ describe("paise-exact expense split wiring", () => {
       ],
     });
 
-    const [{ totalAmount, splits }] = mocks.expenseCreate.mock.calls[0][0];
-    expect(totalAmount).toBe(10);
-    expect(splits.map(({ user, amount }) => [user, amount])).toEqual([
-      [payerId, 4.99],
-      [friendOneId, 5.01],
+    const [{ totalPaise, splits }] = mocks.expenseCreate.mock.calls[0][0];
+    expect(totalPaise).toBe(1000);
+    expect(splits.map(({ user, amountPaise }) => [user, amountPaise])).toEqual([
+      [payerId, 499],
+      [friendOneId, 501],
     ]);
   });
 
@@ -289,9 +291,9 @@ describe("paise-exact expense split wiring", () => {
         { user: friendOneId, amount: 5 },
       ],
     });
-    expect(state.expenseDocument.splits.map((split) => split.amount)).toEqual([
-      5,
-      5,
+    expect(state.expenseDocument.splits.map((split) => split.amountPaise)).toEqual([
+      500,
+      500,
     ]);
 
     state.expenseDocument = makeExpenseDocument();
