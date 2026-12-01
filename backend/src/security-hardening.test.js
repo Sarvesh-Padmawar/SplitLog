@@ -251,7 +251,7 @@ describe("browser-facing security", () => {
 
   it("sets cookie security options from environment for login and logout", () => {
     process.env.NODE_ENV = "production";
-    process.env.COOKIE_SAME_SITE = "none";
+    process.env.COOKIE_SAME_SITE = "lax";
     const loginResponse = { cookie: vi.fn() };
     generateToken(userId, loginResponse);
     const loginOptions = loginResponse.cookie.mock.calls[0][2];
@@ -259,7 +259,7 @@ describe("browser-facing security", () => {
     expect(loginOptions).toMatchObject({
       maxAge: 7 * 24 * 60 * 60 * 1000,
       httpOnly: true,
-      sameSite: "none",
+      sameSite: "lax",
       secure: true,
     });
     expect(loginOptions.domain).toBeUndefined();
@@ -273,8 +273,13 @@ describe("browser-facing security", () => {
     expect(logoutResponse.cookie.mock.calls[0][2]).toMatchObject({
       maxAge: 0,
       httpOnly: true,
-      sameSite: "none",
+      sameSite: "lax",
       secure: true,
     });
+
+    process.env.COOKIE_SAME_SITE = "none";
+    expect(() => generateToken(userId, { cookie: vi.fn() })).toThrow(
+      "COOKIE_SAME_SITE",
+    );
   });
 });

@@ -1,4 +1,5 @@
 import { io } from "socket.io-client";
+import api from "../../shared/services/axios";
 
 // Vite environment variables are prefixed with VITE_
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || "http://localhost:5000";
@@ -10,7 +11,19 @@ const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || "http://localhost:5000";
  */
 export const socket = io(SOCKET_URL, {
   autoConnect: false,
-  withCredentials: true,
+  withCredentials: false,
+  auth: (callback) => {
+    api
+      .post("/auth/socket-token")
+      .then(({ data }) => callback({ token: data.token }))
+      .catch((error) => {
+        console.error(
+          "Socket authentication token request failed:",
+          error.response?.status || error.message,
+        );
+        callback({ token: "" });
+      });
+  },
   reconnectionAttempts: 5,
   reconnectionDelay: 1000,
 });

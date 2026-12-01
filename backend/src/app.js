@@ -16,26 +16,39 @@ import groupRoutes from "./modules/group/group.routes.js";
 import userRoutes from "./modules/users/user.routes.js";
 import { errorHandler } from "./middleware/error.middleware.js";
 import { notFoundHandler } from "./middleware/notFound.middleware.js";
+import { validateRuntimeConfig } from "./config/runtimeConfig.js";
 
 
 
 const app = express();
+const { trustProxyHops } = validateRuntimeConfig();
+app.set("trust proxy", trustProxyHops);
 app.set("query parser", parseSanitizedQuery);
 
-// // time each request on the server
-// app.use((req, res, next) => {
-//   const start = process.hrtime.bigint();
-//   res.on("finish", () => {
-//     const ms = Number(process.hrtime.bigint() - start) / 1e6;
-//     if (ms > 500) console.log(`SLOW ${req.method} ${req.originalUrl} ${ms.toFixed(0)}ms`);
-//   });
-//   next();
-// });
+app.use((req, res, next) => {
+  const startedAt = process.hrtime.bigint();
+  res.once("finish", () => {
+    const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+    console.log(
+      JSON.stringify({
+        method: req.method,
+        path: req.path,
+        status: res.statusCode,
+        durationMs: Number(durationMs.toFixed(2)),
+      }),
+    );
+  });
+  next();
+});
 
 // Security headers
 app.use(helmet());
 
 app.use(corsMiddleware);
+
+app.get("/api/health", (req, res) => {
+  res.status(200).json({ status: "ok" });
+});
 
 // Global Rate Limiter for all /api routes
 const globalLimiter = rateLimit({

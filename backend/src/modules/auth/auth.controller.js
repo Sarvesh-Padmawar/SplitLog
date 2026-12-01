@@ -26,6 +26,7 @@ import {
 } from "./auth.validators.js";
 
 import { generateToken, getAuthCookieOptions } from "./auth.utils.js";
+import jwt from "jsonwebtoken";
 
 // ── REGISTER ───────────────────────────────────────────────────────────────
 export const registerUser = async (req, res) => {
@@ -122,6 +123,16 @@ export const googleLogin = async (req, res) => {
 export const logoutUser = (req, res) => {
   res.cookie("jwt", "", getAuthCookieOptions(0));
   return res.status(200).json({ message: "Logged out successfully" });
+};
+
+export const createSocketToken = (req, res) => {
+  const expiresIn = 60;
+  const token = jwt.sign(
+    { userId: req.user, purpose: "socket" },
+    process.env.JWT_SECRET,
+    { expiresIn },
+  );
+  return res.status(200).json({ token, expiresIn });
 };
 
 // ── GET ME ─────────────────────────────────────────────────────────────────

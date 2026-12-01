@@ -26,17 +26,22 @@ export const hashToken = (rawToken) => {
   return crypto.createHash("sha256").update(rawToken).digest("hex");
 };
 
-export const getAuthCookieOptions = (maxAge) => {
-  const sameSite = (process.env.COOKIE_SAME_SITE || "lax").toLowerCase();
+export const getAuthCookieOptions = (maxAge, environment = process.env) => {
+  const sameSite = (environment.COOKIE_SAME_SITE || "lax").toLowerCase();
   if (!["lax", "strict", "none"].includes(sameSite)) {
     throw new Error("COOKIE_SAME_SITE must be lax, strict, or none.");
+  }
+  if (environment.NODE_ENV === "production" && sameSite !== "lax") {
+    throw new Error(
+      "COOKIE_SAME_SITE must be lax in production; SameSite=None is not supported.",
+    );
   }
 
   return {
     maxAge,
     httpOnly: true,
     sameSite,
-    secure: process.env.NODE_ENV === "production" || sameSite === "none",
+    secure: environment.NODE_ENV === "production" || sameSite === "none",
   };
 };
 
@@ -45,7 +50,7 @@ export const getAuthCookieOptions = (maxAge) => {
  */
 export const generateToken = (userId, res) => {
   const token = jwt.sign(
-    { userId },
+    { userId, purpose: "session" },
     process.env.JWT_SECRET,
     { expiresIn: "7d" }
   );
