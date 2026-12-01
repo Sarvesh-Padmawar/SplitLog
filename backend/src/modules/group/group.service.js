@@ -15,13 +15,19 @@ import {
 } from "../../utils/groupBalanceVersion.js";
 import { allocateSettlementsFIFO } from "../../utils/balanceUtils.js";
 import { allocate } from "../expenses/splitEngine.js";
-import { sum } from "../../utils/money.js";
+import { formatRupees, sum } from "../../utils/money.js";
 import { paiseToRupees, rupeesToPaise } from "../expenses/expenseMoney.js";
+import { serializeExpense, serializeSettlement } from "../../utils/moneySerialization.js";
 import {
   assertSameExpenseRequest,
   findExpenseByClientRequestId,
   isDuplicateKeyError,
 } from "../expenses/expenseIdempotency.js";
+
+const signedPaiseToRupees = (amountPaise) =>
+  amountPaise < 0
+    ? -paiseToRupees(-amountPaise)
+    : paiseToRupees(amountPaise);
 
 export const createGroup = async (userId, groupData) => {
   const { name, description } = groupData;
@@ -458,7 +464,7 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
         )
         .map(({ userId, amountPaise }) => ({
           user: userById.get(userId),
-          amount: paiseToRupees(amountPaise),
+          amountPaise,
           status: userId === payerId ? "accepted" : "pending",
         }));
 
@@ -477,7 +483,7 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
           assertSameExpenseRequest(existing, {
             paidBy: paidById,
             group: groupId,
-            totalAmount: paiseToRupees(totalPaise),
+            totalPaise,
             splits: finalSplits,
             description,
             category,
@@ -493,7 +499,8 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
         [
           {
             paidBy: paidById,
-            totalAmount: paiseToRupees(totalPaise),
+            totalPaise,
+            currency: "INR",
             splits: finalSplits,
             description,
             category: category || "other",
@@ -536,7 +543,7 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
     assertSameExpenseRequest(existing, {
       paidBy: paidById,
       group: groupId,
-      totalAmount: paiseToRupees(totalPaise),
+      totalPaise,
       splits: finalSplits,
       description,
       category,
@@ -560,7 +567,7 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
       .filter(
         (split) =>
           split.user.toString() !== paidById.toString() &&
-          rupeesToPaise(split.amount) > 0,
+          split.amountPaise > 0,
       )
       .map(async (split) => {
         const notification = await Notification.create({
@@ -568,7 +575,7 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
           sender: paidById,
           expense: expense._id,
           type: "split_request_pending",
-          message: `${senderName} split ₹${split.amount} with you${
+          message: `${senderName} split ₹${formatRupees(split.amountPaise)} with you${
             description ? ` for "${description}"` : ""
           }`,
         });
@@ -584,7 +591,11 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
   }
 
   // 9. Emit socket event after commit.
-  socketManager.sendToRoom(`group:${groupId}`, "expense_created", expense);
+  socketManager.sendToRoom(
+    `group:${groupId}`,
+    "expense_created",
+    serializeExpense(expense),
+  );
 
   return expense;
 };
@@ -627,7 +638,9 @@ export const getGroupExpenses = async (userId, groupId) => {
       (s) => (s.user._id || s.user).toString() === userId.toString(),
     );
 
-    const currentUserShare = mySplit ? mySplit.amount : 0;
+    const currentUserShare = mySplit
+      ? paiseToRupees(mySplit.amountPaise)
+      : 0;
 
     // Determine the user's role (payer vs. participant)
     const isPayer =
@@ -635,7 +648,7 @@ export const getGroupExpenses = async (userId, groupId) => {
     const currentUserRole = isPayer ? "payer" : "participant";
 
     return {
-      ...expObj,
+      ...serializeExpense(expObj),
       currentUserShare,
       currentUserRole,
     };
@@ -702,7 +715,7 @@ export const calculateGroupBalances = async (userId, groupId) => {
   });
 
   // 5. Calculate total expenses and net balances
-  let totalExpenses = 0;
+  let totalExpensesPaise = 0;
   const balances = {};
 
   // Initialize all group members with zero balance
@@ -720,19 +733,19 @@ export const calculateGroupBalances = async (userId, groupId) => {
       }
 
       const participantId = split.user.toString();
-      const splitAmount = split.amount;
+      const splitAmountPaise = split.amountPaise;
 
       // Count only approved portions in total expenses
-      totalExpenses += splitAmount;
+      totalExpensesPaise = sum([totalExpensesPaise, splitAmountPaise]);
 
       // Credit the payer for this approved share
       if (balances[payerId] !== undefined) {
-        balances[payerId] += splitAmount;
+        balances[payerId] = sum([balances[payerId], splitAmountPaise]);
       }
 
       // Debit the participant for this approved share
       if (balances[participantId] !== undefined) {
-        balances[participantId] -= splitAmount;
+        balances[participantId] = sum([balances[participantId], -splitAmountPaise]);
       }
     }
   }
@@ -765,7 +778,7 @@ export const calculateGroupBalances = async (userId, groupId) => {
       continue;
     }
 
-    let applicableAmount = 0;
+    let applicableAmountPaise = 0;
 
     if (
       Array.isArray(settlement.allocations) &&
@@ -782,7 +795,10 @@ export const calculateGroupBalances = async (userId, groupId) => {
           : allocation.expense?.toString();
 
         if (groupExpenseIdSet.has(expenseId)) {
-          applicableAmount += Number(allocation.amount) || 0;
+          applicableAmountPaise = sum([
+            applicableAmountPaise,
+            allocation.amountPaise,
+          ]);
         }
       }
     } else if (
@@ -790,16 +806,14 @@ export const calculateGroupBalances = async (userId, groupId) => {
       settlement.group.toString() === groupId.toString()
     ) {
       // Legacy group settlements: preserve existing behavior.
-      applicableAmount = Number(settlement.amount) || 0;
+      applicableAmountPaise = settlement.amountPaise;
     }
 
-    applicableAmount = Math.round(applicableAmount * 100) / 100;
-
-    if (applicableAmount <= 0) continue;
+    if (applicableAmountPaise <= 0) continue;
 
     // from = debtor, to = creditor.
-    balances[fromId] += applicableAmount;
-    balances[toId] -= applicableAmount;
+    balances[fromId] = sum([balances[fromId], applicableAmountPaise]);
+    balances[toId] = sum([balances[toId], -applicableAmountPaise]);
   }
 
   // 6. Split users into creditors and debtors
@@ -808,20 +822,19 @@ export const calculateGroupBalances = async (userId, groupId) => {
 
   const memberBalances = group.members.map((member) => {
     const memberIdStr = member._id.toString();
-    const balance = balances[memberIdStr] || 0;
-    const roundedBalance = Math.round(balance * 100) / 100;
+    const balancePaise = balances[memberIdStr] || 0;
 
-    if (roundedBalance > 0.01) {
+    if (balancePaise > 0) {
       creditors.push({
         userId: member._id,
         name: member.name,
-        amount: roundedBalance,
+        amountPaise: balancePaise,
       });
-    } else if (roundedBalance < -0.01) {
+    } else if (balancePaise < 0) {
       debtors.push({
         userId: member._id,
         name: member.name,
-        amount: Math.abs(roundedBalance),
+        amountPaise: -balancePaise,
       });
     }
 
@@ -831,14 +844,14 @@ export const calculateGroupBalances = async (userId, groupId) => {
         name: member.name,
         email: member.email,
       },
-      balance: roundedBalance,
+      balance: signedPaiseToRupees(balancePaise),
     };
   });
 
   // 7. Greedy two-pointer settlement algorithm
   // Sort descending by amount so that we resolve large debts first
-  debtors.sort((a, b) => b.amount - a.amount);
-  creditors.sort((a, b) => b.amount - a.amount);
+  debtors.sort((a, b) => b.amountPaise - a.amountPaise);
+  creditors.sort((a, b) => b.amountPaise - a.amountPaise);
 
   let i = 0; // index for debtors
   let j = 0; // index for creditors
@@ -848,9 +861,12 @@ export const calculateGroupBalances = async (userId, groupId) => {
     const debtor = debtors[i];
     const creditor = creditors[j];
 
-    const settleAmount = Math.min(debtor.amount, creditor.amount);
+    const settleAmountPaise = Math.min(
+      debtor.amountPaise,
+      creditor.amountPaise,
+    );
 
-    if (settleAmount > 0.01) {
+    if (settleAmountPaise > 0) {
       settlements.push({
         from: {
           _id: debtor.userId,
@@ -860,23 +876,23 @@ export const calculateGroupBalances = async (userId, groupId) => {
           _id: creditor.userId,
           name: creditor.name,
         },
-        amount: Math.round(settleAmount * 100) / 100,
+        amount: paiseToRupees(settleAmountPaise),
       });
     }
 
-    debtor.amount -= settleAmount;
-    creditor.amount -= settleAmount;
+    debtor.amountPaise -= settleAmountPaise;
+    creditor.amountPaise -= settleAmountPaise;
 
-    if (debtor.amount < 0.01) {
+    if (debtor.amountPaise === 0) {
       i++;
     }
-    if (creditor.amount < 0.01) {
+    if (creditor.amountPaise === 0) {
       j++;
     }
   }
 
   const result = {
-    totalExpenses: Math.round(totalExpenses * 100) / 100,
+    totalExpenses: paiseToRupees(totalExpensesPaise),
     memberBalances,
     settlements,
   };
@@ -932,7 +948,12 @@ export const leaveGroup = async (userId, groupId) => {
   const balance = memberBalanceObj ? memberBalanceObj.balance : 0;
   if (balance !== 0) {
     const direction = balance > 0 ? "are owed" : "owe";
-    const absVal = Math.abs(balance).toFixed(2);
+    const balancePaise = balance < 0
+      ? -rupeesToPaise(String(-balance))
+      : rupeesToPaise(String(balance));
+    const absVal = formatRupees(
+      balancePaise < 0 ? -balancePaise : balancePaise,
+    );
     throw new ApiError(
       400,
       `You cannot leave the group because you have an outstanding balance. You ${direction} ₹${absVal}.`,
@@ -1008,16 +1029,13 @@ export const leaveGroup = async (userId, groupId) => {
 };
 
 export const settleUpGroup = async (
-
-
-
   fromUserId,
   groupId,
   { toUserId, amount },
 ) => {
-  const requestedAmount = Number(amount);
+  const requestedAmountPaise = rupeesToPaise(amount);
 
-  if (!toUserId || !Number.isFinite(requestedAmount) || requestedAmount <= 0) {
+  if (!toUserId || requestedAmountPaise <= 0) {
     throw new ApiError(400, "Invalid settlement data");
   }
 
@@ -1059,13 +1077,15 @@ export const settleUpGroup = async (
     );
   }
 
-  const recommendationAmount = Number(recommendation.amount.toFixed(2));
+  const recommendationAmountPaise = rupeesToPaise(
+    String(recommendation.amount),
+  );
 
   // Group settlements must be full settlements.
-  if (Math.abs(requestedAmount - recommendationAmount) > 0.01) {
+  if (requestedAmountPaise !== recommendationAmountPaise) {
     throw new ApiError(
       400,
-      `Full group settlement required. Outstanding amount is ₹${recommendationAmount.toFixed(2)}`,
+      `Full group settlement required. Outstanding amount is ₹${formatRupees(recommendationAmountPaise)}`,
     );
   }
 
@@ -1146,7 +1166,7 @@ export const settleUpGroup = async (
       });
 
       const allocations = [];
-      let eligibleOutstanding = 0;
+      let eligibleOutstandingPaise = 0;
 
       for (const expense of sortedExpenses) {
         const split = expense.splits.find(
@@ -1159,33 +1179,32 @@ export const settleUpGroup = async (
 
         const existingAllocation = allocationMap[expense._id.toString()];
 
-        const remainingAmount = existingAllocation
-          ? Number(existingAllocation.remainingAmount)
-          : Number(split.amount);
+        const remainingAmountPaise = existingAllocation
+          ? existingAllocation.remainingAmountPaise
+          : split.amountPaise;
 
-        if (remainingAmount > 0) {
-          const roundedAmount = Number(remainingAmount.toFixed(2));
-
-          eligibleOutstanding += roundedAmount;
+        if (remainingAmountPaise > 0) {
+          eligibleOutstandingPaise = sum([
+            eligibleOutstandingPaise,
+            remainingAmountPaise,
+          ]);
 
           allocations.push({
             expense: expense._id,
-            amount: roundedAmount,
+            amountPaise: remainingAmountPaise,
           });
         }
       }
 
-      eligibleOutstanding = Number(eligibleOutstanding.toFixed(2));
-
       // 8. Verify that the group recommendation matches actual pair debt.
-      if (Math.abs(eligibleOutstanding - recommendationAmount) > 0.01) {
+      if (eligibleOutstandingPaise !== recommendationAmountPaise) {
         throw new ApiError(
           400,
-          `This group recommendation cannot be mapped exactly to eligible expenses between these members. Eligible direct debt: ₹${eligibleOutstanding.toFixed(2)}. No settlement was created.`,
+          `This group recommendation cannot be mapped exactly to eligible expenses between these members. Eligible direct debt: ₹${formatRupees(eligibleOutstandingPaise)}. No settlement was created.`,
         );
       }
 
-      if (Math.abs(eligibleOutstanding - requestedAmount) > 0.01) {
+      if (eligibleOutstandingPaise !== requestedAmountPaise) {
         throw new ApiError(
           400,
           "The requested amount does not match the eligible outstanding expenses",
@@ -1225,7 +1244,8 @@ export const settleUpGroup = async (
       settlement = new Settlement({
         from: fromUserId,
         to: toUserId,
-        amount: eligibleOutstanding,
+        amountPaise: eligibleOutstandingPaise,
+        currency: "INR",
         status: "pending",
         group: groupId,
         expenses: expenseIds,
@@ -1246,7 +1266,7 @@ export const settleUpGroup = async (
         sender: fromUserId,
         settlement: settlement._id,
         type: "settlement_request",
-        message: `${senderName} sent you a group settlement request of ₹${settlement.amount} for "${group.name}"`,
+        message: `${senderName} sent you a group settlement request of ₹${formatRupees(settlement.amountPaise)} for "${group.name}"`,
       });
 
       await notification.save({ session });
@@ -1263,7 +1283,7 @@ export const settleUpGroup = async (
     socketManager.sendToUser(
       toUserId.toString(),
       "settlement_request",
-      settlement,
+      serializeSettlement(settlement),
     );
   }
 

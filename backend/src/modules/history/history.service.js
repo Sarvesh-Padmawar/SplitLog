@@ -7,6 +7,10 @@ import {
   buildPaginatedResponse,
 } from "../../utils/pagination.js";
 import { ApiError } from "../../utils/ApiError.js";
+import {
+  serializeExpense,
+  serializeSettlement,
+} from "../../utils/moneySerialization.js";
 
 /**
  * Fetches unified chronological activity feed of expenses and settlements between me and a specific friend.
@@ -74,28 +78,30 @@ export const fetchExpenseHistoryWithFriend = async ({ userId, friendId, queryPar
   const history = [];
 
   expenses.forEach((expense) => {
+    const serializedExpense = serializeExpense(expense);
     history.push({
-      _id: expense._id,
-      date: expense.date || expense.createdAt,
+      _id: serializedExpense._id,
+      date: serializedExpense.date || serializedExpense.createdAt,
       type: "expense",
-      description: expense.description || "Expense",
-      amount: expense.totalAmount,
-      paidBy: expense.paidBy,
-      splits: expense.splits,
-      category: expense.category || "other",
-      createdAt: expense.createdAt,
+      description: serializedExpense.description || "Expense",
+      amount: serializedExpense.totalAmount,
+      paidBy: serializedExpense.paidBy,
+      splits: serializedExpense.splits,
+      category: serializedExpense.category || "other",
+      createdAt: serializedExpense.createdAt,
     });
   });
 
   settlements.forEach((settlement) => {
+    const serializedSettlement = serializeSettlement(settlement);
     history.push({
-      _id: settlement._id,
-      date: settlement.createdAt,
+      _id: serializedSettlement._id,
+      date: serializedSettlement.createdAt,
       type: "settlement",
-      amount: settlement.amount,
-      from: settlement.from,
-      to: settlement.to,
-      createdAt: settlement.createdAt,
+      amount: serializedSettlement.amount,
+      from: serializedSettlement.from,
+      to: serializedSettlement.to,
+      createdAt: serializedSettlement.createdAt,
     });
   });
 

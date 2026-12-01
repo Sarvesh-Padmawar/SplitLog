@@ -9,6 +9,10 @@ import {
   validateGroupId,
   validateGroupSettleUp,
 } from "./group.validators.js";
+import {
+  serializeExpense,
+  serializeSettlement,
+} from "../../utils/moneySerialization.js";
 
 
 export const createGroup = asyncHandler(async (req, res) => {
@@ -136,7 +140,7 @@ export const createGroupExpense = asyncHandler(async (req, res) => {
   res.status(201).json({
     success: true,
     message: "Group expense created successfully",
-    data: expense,
+    data: serializeExpense(expense),
   });
 });
 
@@ -148,7 +152,7 @@ export const getGroupExpenses = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     message: "Group expenses retrieved successfully",
-    data: expenses,
+    data: expenses.map(serializeExpense),
   });
 });
 
@@ -202,6 +206,6 @@ export const settleUpGroup = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     message: "Group settlement recorded successfully",
-    data: settlement,
+    data: serializeSettlement(settlement),
   });
 });

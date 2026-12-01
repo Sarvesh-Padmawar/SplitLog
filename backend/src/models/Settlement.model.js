@@ -12,10 +12,20 @@ const settlementSchema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
-    amount: {
+    amountPaise: {
       type: Number,
       required: true,
-      min: 0.01,
+      min: 0,
+      validate: {
+        validator: Number.isSafeInteger,
+        message: "Settlement amount must be a safe integer number of paise.",
+      },
+    },
+    currency: {
+      type: String,
+      enum: ["INR"],
+      default: "INR",
+      required: true,
     },
     status: {
       type: String,
@@ -39,10 +49,14 @@ const settlementSchema = new mongoose.Schema(
           ref: "Expense",
           required: true,
         },
-        amount: {
+        amountPaise: {
           type: Number,
           required: true,
-          min: 0.01,
+          min: 0,
+          validate: {
+            validator: Number.isSafeInteger,
+            message: "Allocation amount must be a safe integer number of paise.",
+          },
         },
       },
     ],

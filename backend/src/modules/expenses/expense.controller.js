@@ -4,6 +4,7 @@ import {
   validateRespondToSplitInput,
   validateSplitPreviewInput,
 } from "./expense.validators.js";
+import { serializeExpense } from "../../utils/moneySerialization.js";
 
 /**
  * Controller endpoint to add a new expense.
@@ -32,7 +33,7 @@ export const addExpense = async (req, res) => {
 
     return res.status(201).json({
       message: "Expense added successfully",
-      expense,
+      expense: serializeExpense(expense),
     });
   } catch (error) {
     const status = error.status || 400;
@@ -80,7 +81,7 @@ export const respondToSplit = async (req, res) => {
 
     return res.status(200).json({
       message: `Split ${status} successfully`,
-      expense,
+      expense: serializeExpense(expense),
     });
   } catch (error) {
     console.error("Respond split error:", error);
@@ -120,7 +121,7 @@ export const editExpense = async (req, res) => {
 
     return res.status(200).json({
       message: "Expense edited successfully",
-      expense,
+      expense: serializeExpense(expense),
     });
   } catch (error) {
     const status = error.status || 400;

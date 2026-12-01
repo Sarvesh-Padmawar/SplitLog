@@ -1,6 +1,5 @@
 import Expense from "../../models/Expense.model.js";
 import { ApiError } from "../../utils/ApiError.js";
-import { rupeesToPaise } from "./expenseMoney.js";
 
 export const findExpenseByClientRequestId = async (
   paidBy,
@@ -18,13 +17,13 @@ export const assertSameExpenseRequest = (existing, request) => {
   const existingSplits = existing.splits
     .map((split) => [
       split.user.toString(),
-      rupeesToPaise(split.amount),
+      split.amountPaise,
     ])
     .sort(([userA], [userB]) => userA.localeCompare(userB));
   const requestedSplits = request.splits
     .map((split) => [
       split.user.toString(),
-      rupeesToPaise(split.amount),
+      split.amountPaise,
     ])
     .sort(([userA], [userB]) => userA.localeCompare(userB));
 
@@ -34,7 +33,7 @@ export const assertSameExpenseRequest = (existing, request) => {
   const samePayload =
     existing.paidBy.toString() === request.paidBy.toString() &&
     existing.group?.toString() === request.group?.toString() &&
-    rupeesToPaise(existing.totalAmount) === rupeesToPaise(request.totalAmount) &&
+    existing.totalPaise === request.totalPaise &&
     JSON.stringify(existingSplits) === JSON.stringify(requestedSplits) &&
     existing.description === request.description?.trim() &&
     existing.location === request.location?.trim() &&

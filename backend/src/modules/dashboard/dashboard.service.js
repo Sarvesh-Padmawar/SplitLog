@@ -6,7 +6,11 @@ import {
   calculateNetBalances,
   deriveExpenseStatus,
   allocateSettlementsFIFO,
+  signedPaiseToRupees,
+  signedRupeesToPaise,
 } from "../../utils/balanceUtils.js";
+import { add } from "../../utils/money.js";
+import { paiseToRupees } from "../expenses/expenseMoney.js";
 import User from "../../models/User.model.js";
 import { getCache, setCache } from "../../utils/cache.js";
 /**
@@ -125,12 +129,12 @@ export const fetchRecentTransactions = async ({ userId }) => {
     const isSelfExpense =
       expense.splits.length === 1 && uid(expense.splits[0]) === me;
 
-    let myShare = 0;
+    let mySharePaise = 0;
 
     if (isSelfExpense) {
-      myShare = 0;
+      mySharePaise = 0;
     } else if (paidByMe) {
-      let totalOthersRemaining = 0;
+      let totalOthersRemainingPaise = 0;
       expense.splits.forEach((split) => {
         const splitUserId = uid(split);
         if (splitUserId === me) return;
@@ -139,40 +143,52 @@ export const fetchRecentTransactions = async ({ userId }) => {
         const allocationMap = getFifoAllocation(splitUserId);
         const allocation = allocationMap[eid];
         if (allocation) {
-          totalOthersRemaining += allocation.remainingAmount;
+          totalOthersRemainingPaise = add(
+            totalOthersRemainingPaise,
+            allocation.remainingAmountPaise,
+          );
         } else {
-          totalOthersRemaining += split.amount;
+          totalOthersRemainingPaise = add(
+            totalOthersRemainingPaise,
+            split.amountPaise,
+          );
         }
       });
-      myShare = totalOthersRemaining;
+      mySharePaise = totalOthersRemainingPaise;
     } else {
       const payerId = expense.paidBy?._id ? expense.paidBy._id.toString() : expense.paidBy.toString();
       const allocationMap = getFifoAllocation(payerId);
       const allocation = allocationMap[eid];
-      let remainingDebt = 0;
+      let remainingDebtPaise = 0;
       if (allocation) {
-        remainingDebt = allocation.remainingAmount;
+        remainingDebtPaise = allocation.remainingAmountPaise;
       } else {
         const mySplit = expense.splits.find((s) => uid(s) === me);
-        remainingDebt = mySplit && mySplit.status === "accepted" ? mySplit.amount : 0;
+        remainingDebtPaise =
+          mySplit && mySplit.status === "accepted"
+            ? mySplit.amountPaise
+            : 0;
       }
-      myShare = -remainingDebt;
+      mySharePaise = -remainingDebtPaise;
     }
 
-    let originalLent = 0;
-    let originalOwed = 0;
+    let originalLentPaise = 0;
+    let originalOwedPaise = 0;
 
     if (!isSelfExpense) {
       if (paidByMe) {
-        originalLent = expense.splits.reduce((sum, split) => {
+        originalLentPaise = expense.splits.reduce((total, split) => {
           const splitUserId = uid(split);
-          if (splitUserId === me) return sum;
-          if (split.status !== "accepted") return sum;
-          return sum + split.amount;
+          if (splitUserId === me) return total;
+          if (split.status !== "accepted") return total;
+          return add(total, split.amountPaise);
         }, 0);
       } else {
         const mySplit = expense.splits.find((s) => uid(s) === me);
-        originalOwed = mySplit && mySplit.status === "accepted" ? mySplit.amount : 0;
+        originalOwedPaise =
+          mySplit && mySplit.status === "accepted"
+            ? mySplit.amountPaise
+            : 0;
       }
     }
 
@@ -187,8 +203,8 @@ export const fetchRecentTransactions = async ({ userId }) => {
 
         const allocationMap = getFifoAllocation(friendId);
         allocationsByFriend[friendId] = allocationMap[eid] || {
-          paidAmount: 0,
-          remainingAmount: split.amount,
+          paidAmountPaise: 0,
+          remainingAmountPaise: split.amountPaise,
           status: "open",
         };
       });
@@ -203,8 +219,8 @@ export const fetchRecentTransactions = async ({ userId }) => {
         const allocationMap = getFifoAllocation(payerId);
 
         allocationsByFriend[me] = allocationMap[eid] || {
-          paidAmount: 0,
-          remainingAmount: mySplit.amount,
+          paidAmountPaise: 0,
+          remainingAmountPaise: mySplit.amountPaise,
           status: "open",
         };
       }
@@ -226,10 +242,10 @@ export const fetchRecentTransactions = async ({ userId }) => {
       time: date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
       rawTimestamp: date.getTime(),
       category: expense.category || "other",
-      total: expense.totalAmount,
-      myShare,
-      originalLent: Number(originalLent.toFixed(2)),
-      originalOwed: Number(originalOwed.toFixed(2)),
+      total: paiseToRupees(expense.totalPaise),
+      myShare: signedPaiseToRupees(mySharePaise),
+      originalLent: paiseToRupees(originalLentPaise),
+      originalOwed: paiseToRupees(originalOwedPaise),
       status,
       isSelfExpense,
       acceptedCount,
@@ -280,7 +296,14 @@ export const fetchFriendBalances = async ({ userId }) => {
     }))
     .filter((b) => b.balance !== 0);
 
-  balances.sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
+  const balanceMagnitudePaise = (balance) => {
+    const balancePaise = signedRupeesToPaise(balance);
+    return balancePaise < 0 ? -balancePaise : balancePaise;
+  };
+  balances.sort(
+    (a, b) =>
+      balanceMagnitudePaise(b.balance) - balanceMagnitudePaise(a.balance),
+  );
 
   return balances.slice(0, 5);
 };
@@ -332,7 +355,7 @@ export const fetchChartData = async ({ userId }) => {
 
     let myAmount = 0;
     if (mySplit && mySplit.status === "accepted") {
-      myAmount = mySplit.amount;
+      myAmount = mySplit.amountPaise;
     }
 
     if (myAmount === 0) return;
@@ -343,10 +366,10 @@ export const fetchChartData = async ({ userId }) => {
     const day = String(d.getDate()).padStart(2, "0");
     const key = `${year}-${month}-${day}`;
 
-    trendMap[key] = (trendMap[key] || 0) + myAmount;
+    trendMap[key] = add(trendMap[key] || 0, myAmount);
 
     const cat = expense.category || "other";
-    categoryMap[cat] = (categoryMap[cat] || 0) + myAmount;
+    categoryMap[cat] = add(categoryMap[cat] || 0, myAmount);
   });
 
   const trendEntries = Object.entries(trendMap).sort(
@@ -357,13 +380,13 @@ export const fetchChartData = async ({ userId }) => {
     const formattedDate = d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
     return {
       date: formattedDate,
-      amount: Number(amount.toFixed(2)),
+      amount: paiseToRupees(amount),
     };
   });
 
   const categories = Object.entries(categoryMap).map(([name, value]) => ({
     name: name.charAt(0).toUpperCase() + name.slice(1),
-    value: Number(value.toFixed(2)),
+    value: paiseToRupees(value),
     color: CATEGORY_COLORS[name] || CATEGORY_COLORS.other,
   }));
 
