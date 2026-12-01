@@ -10,6 +10,7 @@ import {
   resendVerificationEmail,
   forgotPassword,
   resetPassword,
+  createSocketToken,
 } from "./auth.controller.js";
 
 import { protect } from "./auth.middleware.js";
@@ -26,6 +27,7 @@ const router = express.Router();
 router.post("/register", authLimiter, registerUser);
 router.post("/loginUser", authLimiter, loginUser);
 router.post("/logoutUser", logoutUser);
+router.post("/socket-token", protect, createSocketToken);
 router.post("/google", authLimiter, googleLogin);
 
 // ── EMAIL VERIFICATION ─────────────────────────────────────────────────────

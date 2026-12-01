@@ -15,7 +15,7 @@ export const initSocket = (server) => {
   io = new Server(server, {
     cors: {
       origin: allowedOrigins,
-      credentials: true,
+      credentials: false,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     },
     // Heartbeat configuration
