@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
+    "db:reset-seed": "node src/scripts/reset-and-seed.js",
     "test": "vitest run",
     "test:watch": "vitest"
   },

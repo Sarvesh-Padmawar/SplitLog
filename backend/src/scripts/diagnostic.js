@@ -4,6 +4,7 @@ import Expense from "../models/Expense.model.js";
 import Settlement from "../models/Settlement.model.js";
 import Friendship from "../models/Friendship.model.js";
 import User from "../models/User.model.js";
+import { formatRupees } from "../utils/money.js";
 
 dotenv.config({ path: "./.env" });
 
@@ -23,14 +24,14 @@ async function run() {
     const expenses = await Expense.find({});
     console.log(`\nTotal expenses in DB: ${expenses.length}`);
     expenses.forEach(e => {
-      console.log(`- Expense ${e._id}: paidBy=${e.paidBy}, amount=${e.totalAmount}, desc="${e.description}"`);
-      e.splits.forEach(s => console.log(`  split: user=${s.user}, amount=${s.amount}, status=${s.status}`));
+      console.log(`- Expense ${e._id}: paidBy=${e.paidBy}, amount=₹${formatRupees(e.totalPaise)}, desc="${e.description}"`);
+      e.splits.forEach(s => console.log(`  split: user=${s.user}, amount=₹${formatRupees(s.amountPaise)}, status=${s.status}`));
     });
 
     const settlements = await Settlement.find({});
     console.log(`\nTotal settlements in DB: ${settlements.length}`);
     settlements.forEach(s => {
-      console.log(`- Settlement ${s._id}: from=${s.from}, to=${s.to}, amount=${s.amount}, status=${s.status}`);
+      console.log(`- Settlement ${s._id}: from=${s.from}, to=${s.to}, amount=₹${formatRupees(s.amountPaise)}, status=${s.status}`);
     });
 
     console.log("\nDiagnostics done!");

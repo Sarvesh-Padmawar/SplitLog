@@ -49,12 +49,13 @@ const run = async () => {
     // So debtor owes creditor ₹150.
     const expense = await Expense.create({
       paidBy: creditor._id,
-      totalAmount: 300,
+      totalPaise: 30000,
+      currency: "INR",
       group: group._id,
       description: "Group Dinner",
       splits: [
-        { user: creditor._id, amount: 150, status: "accepted" },
-        { user: debtor._id, amount: 150, status: "accepted" },
+        { user: creditor._id, amountPaise: 15000, status: "accepted" },
+        { user: debtor._id, amountPaise: 15000, status: "accepted" },
       ],
     });
 

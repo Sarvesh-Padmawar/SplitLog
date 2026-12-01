@@ -102,7 +102,7 @@ Pop-Location
 
 ## Engineering decisions
 
-- Expense split allocation uses integer paise and deterministic largest-remainder allocation. Persisted amounts remain rupee-valued numbers for compatibility.
+- Expense, split, settlement, and settlement-allocation amounts are stored as safe integer paise. API and socket payloads keep rupee-valued amount fields through a serialization boundary. Split allocation uses deterministic largest-remainder allocation; equal remainders go to earlier participants, with the payer first where applicable.
 - Financial transactions commit before their notifications are delivered; failed or rolled-back transactions do not emit those notifications.
 - API errors use a consistent JSON message contract and operational HTTP status.
 - CORS controls which browser origins may read cross-origin responses. The API also checks Origin/Referer on cookie-authenticated unsafe methods; CORS alone is not CSRF protection.
@@ -114,5 +114,19 @@ Pop-Location
 
 - There is no CSRF token. Cookie-authenticated unsafe requests rely on the Origin/Referer check and same-origin deployment; this is not a substitute for a CSRF token in every deployment topology.
 - The test suite does not yet include real MongoDB integration tests or verify production index creation against a live database.
-- Stored expense amounts and some existing balance/settlement calculations still use rupee-valued JavaScript `Number`s; the schema has not been migrated to integer paise.
+- Stored financial amounts use integer paise, while API and socket responses remain rupee-valued numbers. The schema change is intentionally reset-and-seed only; there is no migration for existing data.
 - Free-tier hosting may sleep between requests, causing cold starts and delayed first responses.
+
+## Local demo data
+
+Only run the reset-and-seed command against a throwaway database. It deletes existing SplitLog users, friendships, groups, expenses, settlements, friend requests, and notifications before creating demo data.
+
+```powershell
+Push-Location backend
+$env:ALLOW_DB_RESET = "true"
+$env:MONGO_URI = "mongodb://127.0.0.1:27017/splitlog_demo"
+npm run db:reset-seed
+Pop-Location
+```
+
+The four demo users share the demo-only password `SplitLogDemo123!`. Do not use this password outside a local demo database. The script refuses to run unless `ALLOW_DB_RESET=true`; in production it also requires `CONFIRM_DB_NAME` to exactly match the connected database name.
