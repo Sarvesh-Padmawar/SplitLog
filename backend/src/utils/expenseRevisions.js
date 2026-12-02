@@ -1,3 +1,5 @@
+import { ApiError } from "./ApiError.js";
+
 const getId = (value) => {
   if (value === null || value === undefined) return value;
   return value._id?.toString?.() ?? value.toString();
@@ -8,11 +10,34 @@ export const activeExpenseFilter = (filter = {}) => ({
   deletedAt: null,
 });
 
+export const incrementExpenseRevision = async ({
+  Expense,
+  expenseId,
+  session,
+  set = {},
+}) => {
+  const updatedExpense = await Expense.findOneAndUpdate(
+    activeExpenseFilter({ _id: expenseId }),
+    {
+      $inc: { revisionCount: 1 },
+      ...(Object.keys(set).length > 0 ? { $set: set } : {}),
+    },
+    { new: true, runValidators: true, session },
+  );
+
+  if (!updatedExpense) {
+    throw new ApiError(409, "Expense changed while recording its revision.");
+  }
+
+  return updatedExpense;
+};
+
 export const createExpenseSnapshot = (expense) => ({
   totalPaise: expense.totalPaise,
   currency: expense.currency || "INR",
   category: expense.category || "other",
   description: expense.description,
+  location: expense.location,
   date: expense.date ? new Date(expense.date) : new Date(expense.createdAt),
   paidBy: getId(expense.paidBy),
   group: getId(expense.group) ?? null,
@@ -28,6 +53,7 @@ const canonicalSnapshot = (snapshot) => {
   return {
     ...snapshot,
     date: snapshot.date ? new Date(snapshot.date).toISOString() : null,
+    location: snapshot.location,
     paidBy: getId(snapshot.paidBy),
     group: getId(snapshot.group) ?? null,
     splits: (snapshot.splits || []).map((split) => ({

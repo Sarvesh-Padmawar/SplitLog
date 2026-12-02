@@ -39,6 +39,7 @@ const snapshotSchema = new mongoose.Schema(
     currency: { type: String, enum: ["INR"], default: "INR", required: true },
     category: { type: String, default: "other" },
     description: { type: String },
+    location: { type: String },
     date: { type: Date, required: true },
     paidBy: {
       type: mongoose.Schema.Types.ObjectId,
@@ -95,24 +96,52 @@ expenseRevisionSchema.index(
   { unique: true },
 );
 
+expenseRevisionSchema.pre("validate", function validateSnapshotShape() {
+  if (this.action === "created" && (this.before !== null || !this.after)) {
+    this.invalidate("before", "Created revisions require a null before and an after snapshot.");
+  }
+  if (this.action === "edited" && (!this.before || !this.after)) {
+    this.invalidate("after", "Edited revisions require before and after snapshots.");
+  }
+  if (this.action === "deleted" && (!this.before || this.after !== null)) {
+    this.invalidate("after", "Deleted revisions require a before and a null after snapshot.");
+  }
+});
+
 const immutableError = () =>
   new Error("ExpenseRevision records are append-only and cannot be changed.");
+
+expenseRevisionSchema.pre("save", function rejectExistingDocumentSave() {
+  if (!this.isNew) {
+    throw immutableError();
+  }
+});
 
 for (const operation of [
   "update",
   "updateOne",
   "updateMany",
   "replaceOne",
+  "findOneAndReplace",
   "findOneAndUpdate",
   "deleteOne",
   "deleteMany",
   "findOneAndDelete",
   "findOneAndRemove",
+  "bulkWrite",
 ]) {
   expenseRevisionSchema.pre(operation, function rejectQueryMutation() {
     throw immutableError();
   });
 }
+
+expenseRevisionSchema.pre(
+  "deleteOne",
+  { document: true, query: false },
+  function rejectDocumentDeleteOne() {
+    throw immutableError();
+  },
+);
 
 expenseRevisionSchema.pre(
   "remove",
