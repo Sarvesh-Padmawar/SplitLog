@@ -2,6 +2,7 @@ import bcrypt from "bcrypt";
 import dotenv from "dotenv";
 import mongoose from "mongoose";
 import Expense from "../models/Expense.model.js";
+import ExpenseRevision from "../models/ExpenseRevision.model.js";
 import FriendRequest from "../models/FriendRequest.model.js";
 import Friendship from "../models/Friendship.model.js";
 import Group from "../models/Group.model.js";
@@ -9,6 +10,14 @@ import Notification from "../models/Notification.model.js";
 import Settlement from "../models/Settlement.model.js";
 import User from "../models/User.model.js";
 import { allocate } from "../modules/expenses/splitEngine.js";
+import {
+  createExpense as createPersonalExpense,
+  removeExpense,
+  respondToExpenseSplit,
+  updateExpense,
+} from "../modules/expenses/expense.service.js";
+import { createGroupExpense } from "../modules/group/group.service.js";
+import { paiseToRupees } from "../modules/expenses/expenseMoney.js";
 
 dotenv.config();
 
@@ -16,6 +25,7 @@ const DEMO_PASSWORD = "SplitLogDemo123!";
 const modelsToReset = [
   Notification,
   Settlement,
+  ExpenseRevision,
   Expense,
   FriendRequest,
   Friendship,
@@ -33,7 +43,23 @@ const getCollectionCounts = async () =>
     ),
   );
 
-const createExpense = async ({
+const createSplitInputs = ({
+  totalPaise,
+  participants,
+  strategy = "equal",
+  inputs,
+}) =>
+  allocate({
+    totalPaise,
+    participants: participants.map((user) => user._id.toString()),
+    strategy,
+    inputs,
+  }).map(({ userId, amountPaise }) => ({
+    user: participants.find((user) => user._id.toString() === userId)._id,
+    amount: paiseToRupees(amountPaise),
+  }));
+
+const createAndAcceptGroupExpense = async ({
   paidBy,
   totalPaise,
   participants,
@@ -42,26 +68,60 @@ const createExpense = async ({
   strategy = "equal",
   inputs,
 }) => {
-  const splits = allocate({
+  const splits = createSplitInputs({
     totalPaise,
-    participants: participants.map((user) => user._id.toString()),
+    participants,
     strategy,
     inputs,
-  }).map(({ userId, amountPaise }) => ({
-    user: participants.find((user) => user._id.toString() === userId)._id,
-    amountPaise,
-    status: "accepted",
-  }));
-
-  return Expense.create({
-    paidBy: paidBy._id,
-    totalPaise,
-    currency: "INR",
+  });
+  const expense = await createGroupExpense(paidBy._id, group._id, {
+    totalAmount: paiseToRupees(totalPaise),
     splits,
-    group: group?._id ?? null,
+    description,
+  });
+  for (const split of expense.splits) {
+    if (split.user.toString() !== paidBy._id.toString()) {
+      await respondToExpenseSplit({
+        userId: split.user,
+        expenseId: expense._id,
+        status: "accepted",
+      });
+    }
+  }
+  return expense;
+};
+
+const createAndAcceptPersonalExpense = async ({
+  paidBy,
+  totalPaise,
+  participants,
+  description,
+  strategy = "equal",
+  inputs,
+}) => {
+  const splits = createSplitInputs({
+    totalPaise,
+    participants,
+    strategy,
+    inputs,
+  });
+  const expense = await createPersonalExpense({
+    paidBy: paidBy._id,
+    totalAmount: paiseToRupees(totalPaise),
+    splits,
     description,
     category: "other",
   });
+  for (const split of expense.splits) {
+    if (split.user.toString() !== paidBy._id.toString()) {
+      await respondToExpenseSplit({
+        userId: split.user,
+        expenseId: expense._id,
+        status: "accepted",
+      });
+    }
+  }
+  return expense;
 };
 
 const seed = async () => {
@@ -115,7 +175,7 @@ const seed = async () => {
     members: members.map((member) => member._id),
   });
 
-  const groupDinner = await createExpense({
+  await createAndAcceptGroupExpense({
     paidBy: alice,
     totalPaise: 10000,
     participants: members,
@@ -123,7 +183,7 @@ const seed = async () => {
     description: "Dinner (100 / 3)",
   });
 
-  const personalRide = await createExpense({
+  const personalRide = await createAndAcceptPersonalExpense({
     paidBy: alice,
     totalPaise: 5000,
     participants: [alice, bob],
@@ -144,23 +204,70 @@ const seed = async () => {
     allocations: [{ expense: personalRide._id, amountPaise: 2500 }],
   });
 
-  const groupLunch = await createExpense({
+  const partialExpense = await createAndAcceptPersonalExpense({
+    paidBy: alice,
+    totalPaise: 1200,
+    participants: [alice, bob],
+    description: "Partial settlement example",
+    strategy: "exact",
+    inputs: {
+      [alice._id.toString()]: 0,
+      [bob._id.toString()]: 1200,
+    },
+  });
+  await Settlement.create({
+    from: bob._id,
+    to: alice._id,
+    amountPaise: 500,
+    currency: "INR",
+    status: "accepted",
+    expenses: [partialExpense._id],
+    allocations: [{ expense: partialExpense._id, amountPaise: 500 }],
+  });
+
+  await createAndAcceptGroupExpense({
     paidBy: cara,
     totalPaise: 3000,
     participants: members,
     group,
     description: "Lunch",
   });
-  await Settlement.create({
-    from: bob._id,
-    to: cara._id,
-    amountPaise: 500,
-    currency: "INR",
-    status: "accepted",
-    group: group._id,
-    expenses: [groupLunch._id],
-    allocations: [{ expense: groupLunch._id, amountPaise: 500 }],
+
+  const editedExpense = await createPersonalExpense({
+    paidBy: alice._id,
+    totalAmount: 16,
+    splits: [
+      { user: alice._id, amount: 8 },
+      { user: bob._id, amount: 8 },
+    ],
+    description: "Before edit",
+    category: "other",
   });
+  await updateExpense({
+    userId: alice._id,
+    expenseId: editedExpense._id,
+    totalAmount: 16,
+    splits: [
+      { user: alice._id, amount: 8 },
+      { user: bob._id, amount: 8 },
+    ],
+    description: "Seeded edit history",
+    location: "",
+    category: "other",
+    date: editedExpense.date,
+  });
+
+  const deletedExpense = await createPersonalExpense({
+    paidBy: alice._id,
+    totalAmount: 20,
+    splits: [
+      { user: alice._id, amount: 10 },
+      { user: cara._id, amount: 10 },
+    ],
+    description: "Seeded delete history",
+    category: "other",
+  });
+  await removeExpense({ userId: alice._id, expenseId: deletedExpense._id });
 };
 
 const run = async () => {
@@ -189,7 +296,11 @@ const run = async () => {
 
     console.log("Collection counts before reset:", await getCollectionCounts());
     for (const model of modelsToReset) {
-      await model.deleteMany({});
+      if (model === ExpenseRevision) {
+        await model.collection.deleteMany({});
+      } else {
+        await model.deleteMany({});
+      }
     }
     await seed();
     console.log("Collection counts after seed:", await getCollectionCounts());
