@@ -14,6 +14,7 @@ import {
   incrementGroupBalanceVersion,
   logGroupBalanceInvalidation,
 } from "../../utils/groupBalanceVersion.js";
+import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
 /**
  * Fetches the paginated list of notifications and aggregates total unread badge counts.
  */
@@ -26,7 +27,11 @@ export const fetchNotificationsList = async ({ userId, queryParams }) => {
 
   const notifications = await Notification.find(query)
     .populate("sender", "name username avatar")
-    .populate("expense", "totalPaise currency description category")
+    .populate({
+      path: "expense",
+      match: activeExpenseFilter(),
+      select: "totalPaise currency description category",
+    })
     .populate("settlement", "amountPaise currency status from to")
     .sort({ createdAt: -1 })
     .skip(skip)

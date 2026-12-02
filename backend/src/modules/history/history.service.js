@@ -11,6 +11,7 @@ import {
   serializeExpense,
   serializeSettlement,
 } from "../../utils/moneySerialization.js";
+import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
 
 /**
  * Fetches unified chronological activity feed of expenses and settlements between me and a specific friend.
@@ -51,7 +52,7 @@ export const fetchExpenseHistoryWithFriend = async ({ userId, friendId, queryPar
 
   // 4️⃣ Run counts in parallel
   const [expenseCount, settlementCount] = await Promise.all([
-    Expense.countDocuments(expenseQuery),
+    Expense.countDocuments(activeExpenseFilter(expenseQuery)),
     Settlement.countDocuments(settlementQuery),
   ]);
 
@@ -61,7 +62,7 @@ export const fetchExpenseHistoryWithFriend = async ({ userId, friendId, queryPar
   const fetchLimit = skip + limit;
 
   const [expenses, settlements] = await Promise.all([
-    Expense.find(expenseQuery)
+    Expense.find(activeExpenseFilter(expenseQuery))
       .sort({ date: -1, createdAt: -1 })
       .limit(fetchLimit)
       .populate("paidBy", "name username avatar")

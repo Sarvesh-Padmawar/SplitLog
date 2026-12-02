@@ -27,7 +27,16 @@ const serializeValue = (value) => {
 
 export const serializeMoneyPayload = (value) => serializeValue(value);
 
-export const serializeExpense = (expense) => serializeMoneyPayload(expense);
+export const serializeExpense = (expense) => {
+  const serialized = serializeMoneyPayload(expense);
+  if (serialized && typeof serialized === "object" && !Array.isArray(serialized)) {
+    delete serialized.deletedAt;
+    delete serialized.deletedBy;
+    delete serialized.deleteReason;
+    delete serialized.revisionCount;
+  }
+  return serialized;
+};
 
 export const serializeSettlement = (settlement) =>
   serializeMoneyPayload(settlement);

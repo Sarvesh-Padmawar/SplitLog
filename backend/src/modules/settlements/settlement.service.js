@@ -15,6 +15,7 @@ import {
   logGroupBalanceInvalidation,
 } from "../../utils/groupBalanceVersion.js";
 import { emitNotificationCreated } from "../notifications/notification.delivery.js";
+import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
 /**
  * Initiates a new settlement request.
  * Performs deep ledger math check to block overpayments.
@@ -59,12 +60,12 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
       }
 
       // 3. Fetch all shared expenses: normal and group expenses.
-      const expenses = await Expense.find({
+      const expenses = await Expense.find(activeExpenseFilter({
         $or: [
           { paidBy: friendId, "splits.user": from },
           { paidBy: from, "splits.user": friendId },
         ],
-      }).session(session);
+      })).session(session);
 
       const acceptedSettlements = await Settlement.find({
         status: "accepted",
@@ -191,7 +192,7 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
 
       for (const expenseId of sortedExpenseIds) {
         const lockedExpense = await Expense.findOneAndUpdate(
-          { _id: expenseId },
+          activeExpenseFilter({ _id: expenseId }),
           { $inc: { settlementLockVersion: 1 } },
           { new: true, session }
         );
@@ -326,10 +327,10 @@ export const approveSettlement = async ({ userId, settlementId }) => {
         .filter(Boolean);
 
       if (allocatedExpenseIds.length > 0) {
-        const allocatedExpenses = await Expense.find({
+        const allocatedExpenses = await Expense.find(activeExpenseFilter({
           _id: { $in: allocatedExpenseIds },
           group: { $ne: null },
-        })
+        }))
           .select("group")
           .session(session);
 

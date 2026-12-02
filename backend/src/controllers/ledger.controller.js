@@ -10,6 +10,7 @@ import {
   serializeExpense,
   serializeSettlement,
 } from "../utils/moneySerialization.js";
+import { activeExpenseFilter } from "../utils/expenseRevisions.js";
 
 /* ─── GET /api/ledger ─────────────────────────────────────────── */
 export const getLedger = asyncHandler(async (req, res) => {
@@ -23,12 +24,12 @@ export const getLedger = asyncHandler(async (req, res) => {
       return res.status(200).json([]);
     }
 
-    const expenses = await Expense.find({
+    const expenses = await Expense.find(activeExpenseFilter({
       $or: [
         { paidBy: me },
         { splits: { $elemMatch: { user: me } } },
       ],
-    }).populate("paidBy splits.user", "name username avatar");
+    })).populate("paidBy splits.user", "name username avatar");
 
     // Fetch all accepted settlements
     const settlements = await Settlement.find({
@@ -64,12 +65,12 @@ export const getLedgerWithFriend = asyncHandler(async (req, res) => {
     }
 
     // 2️⃣ Fetch expenses between both users
-    const expenses = await Expense.find({
+    const expenses = await Expense.find(activeExpenseFilter({
       $or: [
         { paidBy: me, "splits.user": friendId },
         { paidBy: friendId, "splits.user": me },
       ],
-    }).populate("paidBy", "name username avatar").sort({ createdAt: 1 });
+    })).populate("paidBy", "name username avatar").sort({ createdAt: 1 });
 
     // 3️⃣ Fetch settlements (all statuses for display, accepted for balance)
     const settlements = await Settlement.find({
@@ -78,7 +79,11 @@ export const getLedgerWithFriend = asyncHandler(async (req, res) => {
         { from: friendId, to: me },
       ],
     })
-      .populate("expenses", "description category totalPaise currency createdAt paidBy splits")
+      .populate({
+        path: "expenses",
+        match: activeExpenseFilter(),
+        select: "description category totalPaise currency createdAt paidBy splits",
+      })
       .sort({ createdAt: -1 });
 
     // 4️⃣ Filter accepted settlements for balance calculations and FIFO allocation
