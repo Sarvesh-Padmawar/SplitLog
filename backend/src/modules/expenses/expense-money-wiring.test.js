@@ -13,7 +13,10 @@ const mocks = vi.hoisted(() => ({
   settlementExists: vi.fn(),
   expenseCreate: vi.fn(),
   expenseFindById: vi.fn(),
+  expenseFindOne: vi.fn(),
+  expenseFindOneAndUpdate: vi.fn(),
   expenseUpdateOne: vi.fn(),
+  revisionCreate: vi.fn(),
   userFindById: vi.fn(),
   notificationCreate: vi.fn(),
   notificationFindOne: vi.fn(),
@@ -41,8 +44,14 @@ vi.mock("../../models/Expense.model.js", () => ({
   default: {
     create: mocks.expenseCreate,
     findById: mocks.expenseFindById,
+    findOne: mocks.expenseFindOne,
+    findOneAndUpdate: mocks.expenseFindOneAndUpdate,
     updateOne: mocks.expenseUpdateOne,
   },
+}));
+
+vi.mock("../../models/ExpenseRevision.model.js", () => ({
+  default: { create: mocks.revisionCreate },
 }));
 
 vi.mock("../../models/User.model.js", () => ({
@@ -112,6 +121,7 @@ const makeExpenseDocument = () => ({
   paidBy: payerId,
   group: groupId,
   totalPaise: 1000,
+  date: new Date("2026-01-02T03:04:05.000Z"),
   splits: [
     { user: payerId, amountPaise: 500, status: "accepted" },
     { user: friendOneId, amountPaise: 500, status: "pending" },
@@ -142,7 +152,18 @@ describe("paise-exact expense split wiring", () => {
     mocks.friendshipFindOne.mockReturnValue(makeQuery({ _id: "friendship" }));
     mocks.expenseCreate.mockResolvedValue([{ _id: expenseId }]);
     mocks.expenseFindById.mockReturnValue(makeQuery(state.expenseDocument));
+    mocks.expenseFindOne.mockImplementation(() =>
+      makeQuery(state.expenseDocument),
+    );
+    mocks.expenseFindOneAndUpdate.mockImplementation(async (filter, update) => {
+      if (update.$inc?.revisionCount) {
+        state.expenseDocument.revisionCount =
+          (state.expenseDocument.revisionCount || 0) + update.$inc.revisionCount;
+      }
+      return state.expenseDocument;
+    });
     mocks.expenseUpdateOne.mockResolvedValue({ modifiedCount: 1 });
+    mocks.revisionCreate.mockResolvedValue([]);
     mocks.settlementExists.mockReturnValue(makeQuery(null));
   });
 
@@ -251,6 +272,16 @@ describe("paise-exact expense split wiring", () => {
       [payerId, 499],
       [friendOneId, 501],
     ]);
+    expect(mocks.revisionCreate).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          action: "created",
+          revisionNumber: 1,
+          actor: payerId,
+        }),
+      ],
+      { session: expect.any(Object) },
+    );
   });
 
   it("rejects group split amounts with more than two decimals", async () => {

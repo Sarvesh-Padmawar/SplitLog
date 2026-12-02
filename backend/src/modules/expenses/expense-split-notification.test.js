@@ -11,7 +11,9 @@ const state = vi.hoisted(() => ({
 
 const mocks = vi.hoisted(() => ({
   expenseFindOneAndUpdate: vi.fn(),
+  expenseFindOne: vi.fn(),
   expenseFindById: vi.fn(),
+  revisionCreate: vi.fn(),
   notificationFindOneAndUpdate: vi.fn(),
   socketSendToUser: vi.fn(),
   socketSendToRoom: vi.fn(),
@@ -23,8 +25,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../models/Expense.model.js", () => ({
   default: {
     findOneAndUpdate: mocks.expenseFindOneAndUpdate,
+    findOne: mocks.expenseFindOne,
     findById: mocks.expenseFindById,
   },
+}));
+
+vi.mock("../../models/ExpenseRevision.model.js", () => ({
+  default: { create: mocks.revisionCreate },
 }));
 
 vi.mock("../../models/User.model.js", () => ({
@@ -78,6 +85,12 @@ describe("responding to an expense split", () => {
       _id: expenseId,
       paidBy: payerId,
       group: null,
+      totalPaise: 100,
+      currency: "INR",
+      category: "other",
+      description: "Test",
+      date: new Date("2026-01-01T00:00:00.000Z"),
+      revisionCount: 0,
       splits: [{ user: userId, status: "pending" }],
     };
     state.notification = {
@@ -89,7 +102,11 @@ describe("responding to an expense split", () => {
 
     vi.spyOn(mongoose, "startSession").mockResolvedValue(makeSession());
 
-    mocks.expenseFindOneAndUpdate.mockImplementation(async () => {
+    mocks.expenseFindOneAndUpdate.mockImplementation(async (_filter, update) => {
+      if (update.$inc?.revisionCount) {
+        state.expense.revisionCount += update.$inc.revisionCount;
+        return state.expense;
+      }
       const split = state.expense.splits.find(
         (item) => item.user === userId && item.status === "pending",
       );
@@ -97,6 +114,13 @@ describe("responding to an expense split", () => {
       split.status = "accepted";
       return state.expense;
     });
+    mocks.expenseFindOne.mockImplementation((filter) => ({
+      session: vi.fn().mockResolvedValue(
+        filter.splits ? state.expense.splits.some((split) =>
+          split.user === userId && split.status === "pending",
+        ) ? state.expense : null : state.expense,
+      ),
+    }));
     mocks.expenseFindById.mockReturnValue({
       session: vi.fn().mockResolvedValue(state.expense),
     });
@@ -119,6 +143,7 @@ describe("responding to an expense split", () => {
       (...args) => mocks.notificationFindOneAndUpdate(...args),
     );
     mocks.incrementDashboardVersions.mockResolvedValue(undefined);
+    mocks.revisionCreate.mockResolvedValue([]);
   });
 
   it("marks the matching recipient notification read in the split transaction", async () => {

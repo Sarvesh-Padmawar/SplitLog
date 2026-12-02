@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
 const mocks = vi.hoisted(() => ({
   expenseCreate: vi.fn(),
   expenseFindOne: vi.fn(),
+  expenseFindOneAndUpdate: vi.fn(),
+  revisionCreate: vi.fn(),
   friendshipFindOne: vi.fn(),
   userFindById: vi.fn(),
   notificationCreate: vi.fn(),
@@ -25,7 +27,12 @@ vi.mock("../../models/Expense.model.js", () => ({
   default: {
     create: mocks.expenseCreate,
     findOne: mocks.expenseFindOne,
+    findOneAndUpdate: mocks.expenseFindOneAndUpdate,
   },
+}));
+
+vi.mock("../../models/ExpenseRevision.model.js", () => ({
+  default: { create: mocks.revisionCreate },
 }));
 
 vi.mock("../../models/Friendship.model.js", () => ({
@@ -126,6 +133,16 @@ describe("expense creation idempotency", () => {
       state.expenses.push(document);
       return [document];
     });
+    mocks.expenseFindOneAndUpdate.mockImplementation(
+      async (filter, update) => {
+        const expense = state.expenses.find(
+          (item) => item._id === filter._id && item.deletedAt == null,
+        );
+        if (!expense) return null;
+        expense.revisionCount = (expense.revisionCount || 0) + 1;
+        return expense;
+      },
+    );
     mocks.friendshipFindOne.mockReturnValue({
       session: vi.fn().mockResolvedValue({ _id: "friendship" }),
       then: (resolve, reject) =>
@@ -140,6 +157,7 @@ describe("expense creation idempotency", () => {
     });
     mocks.emitNotificationCreated.mockResolvedValue(undefined);
     mocks.incrementDashboardVersions.mockResolvedValue(undefined);
+    mocks.revisionCreate.mockResolvedValue([]);
   });
 
   it("returns the same expense for a retry without sending notifications twice", async () => {
@@ -148,6 +166,7 @@ describe("expense creation idempotency", () => {
 
     expect(retry._id).toBe(first._id);
     expect(state.expenses).toHaveLength(1);
+    expect(mocks.revisionCreate).toHaveBeenCalledTimes(1);
     expect(mocks.notificationCreate).toHaveBeenCalledTimes(1);
     expect(mocks.sendToUser).toHaveBeenCalledTimes(2);
   });
@@ -159,6 +178,7 @@ describe("expense creation idempotency", () => {
       createExpense(request({ description: "Different lunch" })),
     ).rejects.toMatchObject({ status: 409 });
     expect(state.expenses).toHaveLength(1);
+    expect(mocks.revisionCreate).toHaveBeenCalledTimes(1);
     expect(mocks.notificationCreate).toHaveBeenCalledTimes(1);
   });
 
@@ -168,6 +188,7 @@ describe("expense creation idempotency", () => {
 
     expect(first._id).not.toBe(second._id);
     expect(state.expenses).toHaveLength(2);
+    expect(mocks.revisionCreate).toHaveBeenCalledTimes(2);
   });
 
   it("recovers a concurrent duplicate-key race by returning the existing expense", async () => {
@@ -183,6 +204,7 @@ describe("expense creation idempotency", () => {
 
     expect(results[0]._id).toBe(results[1]._id);
     expect(state.expenses).toHaveLength(1);
+    expect(mocks.revisionCreate).toHaveBeenCalledTimes(1);
     expect(mocks.notificationCreate).toHaveBeenCalledTimes(1);
   });
 });

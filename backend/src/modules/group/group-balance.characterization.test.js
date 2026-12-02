@@ -69,6 +69,15 @@ const expenses = [
     { user: ids.alice, amountPaise: 2500, status: "accepted" },
     ],
   },
+  {
+    _id: "333333333333333333333333",
+    paidBy: ids.alice,
+    deletedAt: new Date("2026-03-03T00:00:00.000Z"),
+    splits: [
+      { user: ids.alice, amountPaise: 990000, status: "accepted" },
+      { user: ids.bob, amountPaise: 10000, status: "accepted" },
+    ],
+  },
 ];
 
 beforeEach(() => {
@@ -79,7 +88,13 @@ beforeEach(() => {
   mocks.groupFindById.mockReturnValue({
     select: vi.fn().mockResolvedValue({ balanceVersion: 1 }),
   });
-  mocks.expenseFind.mockResolvedValue(expenses);
+  mocks.expenseFind.mockImplementation((filter) =>
+    Promise.resolve(
+      expenses.filter(
+        (expense) => filter.deletedAt !== null || expense.deletedAt == null,
+      ),
+    ),
+  );
   mocks.settlementFind.mockResolvedValue([
     {
       from: ids.bob,
@@ -115,5 +130,8 @@ describe("group balance rupee characterization", () => {
       { from: "Cara", to: "Alice", amount: 33.33 },
       { from: "Bob", to: "Alice", amount: 3.33 },
     ]);
+    expect(mocks.expenseFind).toHaveBeenCalledWith(
+      expect.objectContaining({ group: group._id, deletedAt: null }),
+    );
   });
 });

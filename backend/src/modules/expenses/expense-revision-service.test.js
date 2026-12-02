@@ -141,6 +141,9 @@ describe("expense revision service behavior", () => {
 
     mocks.friendshipFindOne.mockReturnValue(makeSessionQuery({ _id: "friendship" }));
     mocks.settlementExists.mockReturnValue(makeSessionQuery(null));
+    mocks.expenseFindOne.mockImplementation((filter) =>
+      makeSessionQuery(state.expense),
+    );
     mocks.expenseUpdateOne.mockResolvedValue({ modifiedCount: 1 });
     mocks.expenseFindOneAndUpdate.mockImplementation(async (filter, update) => {
       if (update.$inc?.revisionCount) {
@@ -167,6 +170,7 @@ describe("expense revision service behavior", () => {
   it("writes revision 1 in the creation transaction", async () => {
     const createdExpense = makeExpense(0);
     createdExpense._id = expenseId;
+    state.expense = createdExpense;
     mocks.expenseCreate.mockResolvedValue([createdExpense]);
 
     await createExpense({

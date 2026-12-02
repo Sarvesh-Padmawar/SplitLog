@@ -31,4 +31,18 @@ describe("ExpenseRevision append-only model", () => {
       ExpenseRevision.schema.s.hooks.execPre(operation, query, []),
     ).rejects.toThrow(/append-only/i);
   });
+
+  it("rejects updates through document save and direct deletion hooks", async () => {
+    const revision = new ExpenseRevision();
+    revision.isNew = false;
+    await expect(
+      ExpenseRevision.schema.s.hooks.execPre("save", revision, []),
+    ).rejects.toThrow(/append-only/i);
+    await expect(
+      ExpenseRevision.schema.s.hooks.execPre("deleteOne", revision, []),
+    ).rejects.toThrow(/append-only/i);
+    await expect(
+      ExpenseRevision.schema.s.hooks.execPre("remove", revision, []),
+    ).rejects.toThrow(/append-only/i);
+  });
 });
