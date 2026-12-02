@@ -18,17 +18,17 @@ describe("ExpenseRevision append-only model", () => {
     ]);
   });
 
-  it.each(["updateOne", "updateMany", "findOneAndUpdate", "deleteOne", "deleteMany", "findOneAndDelete"])(
-    "rejects %s operations",
-    async (operation) => {
-      const query = ExpenseRevision[operation]({}, {});
-      await expect(
-        new Promise((resolve, reject) => {
-          ExpenseRevision.schema.s.hooks.execPre(operation, query, (error) =>
-            error ? reject(error) : resolve(),
-          );
-        }),
-      ).rejects.toThrow(/append-only/i);
-    },
-  );
+  it.each([
+    "updateOne",
+    "updateMany",
+    "findOneAndUpdate",
+    "deleteOne",
+    "deleteMany",
+    "findOneAndDelete",
+  ])("rejects %s operations", async (operation) => {
+    const query = ExpenseRevision[operation]({}, {});
+    await expect(
+      ExpenseRevision.schema.s.hooks.execPre(operation, query, []),
+    ).rejects.toThrow(/append-only/i);
+  });
 });
