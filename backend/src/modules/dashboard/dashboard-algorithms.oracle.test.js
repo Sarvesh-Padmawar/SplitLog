@@ -6,6 +6,7 @@ import {
   signedRupeesToPaise,
 } from "../../utils/balanceUtils.js";
 import { fetchDashboardSummary, fetchFriendBalances, fetchRecentTransactions } from "./dashboard.service.js";
+import { getLedger } from "../../controllers/ledger.controller.js";
 import {
   referenceBuildRecentTransactions,
   referenceCalculateDashboardSummary,
@@ -148,6 +149,14 @@ const installFixture = (fixture) => {
     queryFor(() => fixture.relevantSettlements),
   );
 };
+
+const invokeController = (handler, req) => new Promise((resolve, reject) => {
+  const res = {
+    status: vi.fn().mockReturnThis(),
+    json: resolve,
+  };
+  handler(req, res, reject);
+});
 
 const expenseArbitrary = (friendCount) => fc.record({
   payerIndex: fc.integer({ min: 0, max: friendCount }),
@@ -394,6 +403,16 @@ describe("dashboard algorithm reference oracle", () => {
     );
     await expect(fetchFriendBalances({ userId: fixture.owner._id })).resolves.toEqual(
       expectedFriendBalances(fixture),
+    );
+    await expect(
+      invokeController(getLedger, { user: fixture.owner._id }),
+    ).resolves.toEqual(
+      referenceCalculateNetBalances(
+        me,
+        fixture.friendships,
+        fixture.activeExpenses,
+        fixture.relevantSettlements,
+      ),
     );
     await expect(fetchRecentTransactions({ userId: fixture.owner._id })).resolves.toEqual(
       referenceBuildRecentTransactions(
