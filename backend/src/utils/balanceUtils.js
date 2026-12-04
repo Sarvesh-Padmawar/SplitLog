@@ -349,28 +349,21 @@ export const calculateFriendBalance = (me, friendId, expenses, settlements) => {
  * @returns {Array} - Formatted ledger entries per friend
  */
 export const calculateNetBalances = (me, friendships, expenses, settlements) => {
+  const ledgerByCounterparty = groupLedgerRecordsByCounterparty(
+    me,
+    expenses,
+    settlements,
+  );
+
   return friendships.map((f) => {
-    const friend = f.user1._id.toString() === me ? f.user2 : f.user1;
-    const friendId = friend._id.toString();
+    const friend = getId(f.user1) === me ? f.user2 : f.user1;
+    const friendId = getId(friend);
+    const records = ledgerByCounterparty.get(friendId);
+    const friendExpenses = records?.expenses || [];
+    const friendSettlements = records?.settlements || [];
 
-    // 1Filter expenses and settlements for this specific friend
-    const friendExpenses = expenses.filter((e) => {
-      const payerId = e.paidBy._id ? e.paidBy._id.toString() : e.paidBy.toString();
-      const hasMe = e.splits.some((s) => (s.user._id ? s.user._id.toString() : s.user.toString()) === me);
-      const hasFriend = e.splits.some((s) => (s.user._id ? s.user._id.toString() : s.user.toString()) === friendId);
-      return (payerId === me && hasFriend) || (payerId === friendId && hasMe);
-    });
-
-    const friendSettlements = settlements.filter((s) => {
-      const fromId = s.from._id ? s.from._id.toString() : s.from.toString();
-      const toId = s.to._id ? s.to._id.toString() : s.to.toString();
-      return (fromId === me && toId === friendId) || (fromId === friendId && toId === me);
-    });
-
-    // 2Calculate balance
     const { youOwe, theyOwe, netBalance } = calculateFriendBalance(me, friendId, friendExpenses, friendSettlements);
 
-    // 3 Count pending expenses between me and this friend
     let pendingExpenses = 0;
     friendExpenses.forEach((e) => {
       const payerId = e.paidBy._id ? e.paidBy._id.toString() : e.paidBy.toString();
