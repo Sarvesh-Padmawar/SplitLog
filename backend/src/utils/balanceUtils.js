@@ -66,6 +66,47 @@ export const getId = (value) => {
   return (value._id || value).toString();
 };
 
+export const groupLedgerRecordsByCounterparty = (me, expenses, settlements) => {
+  const grouped = new Map();
+  const getCounterparty = (counterpartyId) => {
+    let records = grouped.get(counterpartyId);
+    if (!records) {
+      records = { expenses: [], settlements: [] };
+      grouped.set(counterpartyId, records);
+    }
+    return records;
+  };
+
+  expenses.forEach((expense) => {
+    const payerId = getId(expense.paidBy);
+    if (payerId === me) {
+      const splitUserIds = new Set(
+        expense.splits.map((split) => getId(split.user)),
+      );
+      splitUserIds.delete(me);
+      splitUserIds.forEach((counterpartyId) => {
+        getCounterparty(counterpartyId).expenses.push(expense);
+      });
+    } else if (
+      expense.splits.some((split) => getId(split.user) === me)
+    ) {
+      getCounterparty(payerId).expenses.push(expense);
+    }
+  });
+
+  settlements.forEach((settlement) => {
+    const fromId = getId(settlement.from);
+    const toId = getId(settlement.to);
+    if (fromId === me && toId !== me) {
+      getCounterparty(toId).settlements.push(settlement);
+    } else if (toId === me && fromId !== me) {
+      getCounterparty(fromId).settlements.push(settlement);
+    }
+  });
+
+  return grouped;
+};
+
 /**
  * Returns the expense IDs explicitly linked to a settlement.
  * Supports both the new allocations structure and legacy expenses array.
@@ -373,40 +414,12 @@ export const calculateDashboardSummary = (me, expenses, settlements, monthStart)
   let thisMonthPaise = 0;
   let youPaidPaise = 0;
 
-  // 1 Find all unique friend IDs involved in any transactions
-  const friendIds = new Set();
-  expenses.forEach((e) => {
-    const payerId = e.paidBy._id ? e.paidBy._id.toString() : e.paidBy.toString();
-    if (payerId !== me) friendIds.add(payerId);
-    e.splits.forEach((s) => {
-      const uid = s.user._id ? s.user._id.toString() : s.user.toString();
-      if (uid !== me) friendIds.add(uid);
-    });
-  });
-
-  settlements.forEach((s) => {
-    const fromId = s.from._id ? s.from._id.toString() : s.from.toString();
-    const toId = s.to._id ? s.to._id.toString() : s.to.toString();
-    if (fromId !== me) friendIds.add(fromId);
-    if (toId !== me) friendIds.add(toId);
-  });
-
-  // 2Sum up net friend-by-friend relations
-  friendIds.forEach((friendId) => {
-    // Filter relevant records
-    const friendExpenses = expenses.filter((e) => {
-      const payerId = e.paidBy._id ? e.paidBy._id.toString() : e.paidBy.toString();
-      const hasMe = e.splits.some((s) => (s.user._id ? s.user._id.toString() : s.user.toString()) === me);
-      const hasFriend = e.splits.some((s) => (s.user._id ? s.user._id.toString() : s.user.toString()) === friendId);
-      return (payerId === me && hasFriend) || (payerId === friendId && hasMe);
-    });
-
-    const friendSettlements = settlements.filter((s) => {
-      const fromId = s.from._id ? s.from._id.toString() : s.from.toString();
-      const toId = s.to._id ? s.to._id.toString() : s.to.toString();
-      return (fromId === me && toId === friendId) || (fromId === friendId && toId === me);
-    });
-
+  const ledgerByCounterparty = groupLedgerRecordsByCounterparty(
+    me,
+    expenses,
+    settlements,
+  );
+  ledgerByCounterparty.forEach(({ expenses: friendExpenses, settlements: friendSettlements }, friendId) => {
     const { netBalance } = calculateFriendBalance(me, friendId, friendExpenses, friendSettlements);
     const netBalancePaise = signedRupeesToPaise(netBalance);
     if (netBalancePaise > 0) {
