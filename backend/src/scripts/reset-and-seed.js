@@ -18,6 +18,7 @@ import {
 } from "../modules/expenses/expense.service.js";
 import { createGroupExpense } from "../modules/group/group.service.js";
 import { paiseToRupees } from "../modules/expenses/expenseMoney.js";
+import { checkDatabaseSafety } from "../config/dbGuard.js";
 
 dotenv.config();
 
@@ -278,6 +279,19 @@ const run = async () => {
   }
   if (!process.env.MONGO_URI) {
     throw new Error("MONGO_URI is required.");
+  }
+
+  const safety = checkDatabaseSafety({
+    uri: process.env.MONGO_URI,
+    nodeEnv: process.env.NODE_ENV,
+    allowDefaultDb: process.env.ALLOW_DEFAULT_DB === "true",
+    allowProdDbInDev: process.env.ALLOW_PROD_DB_IN_DEV === "true",
+  });
+  if (safety.warning) {
+    console.warn(safety.warning);
+  }
+  if (!safety.allowed) {
+    throw new Error(safety.message);
   }
 
   try {
