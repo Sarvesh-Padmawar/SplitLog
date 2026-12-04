@@ -60,9 +60,13 @@ const queryFor = (filter) => {
   );
   const query = {
     populate: vi.fn(),
+    select: vi.fn(),
+    lean: vi.fn(),
     then: (resolve, reject) => Promise.resolve(active).then(resolve, reject),
   };
   query.populate.mockReturnValue(query);
+  query.select.mockReturnValue(query);
+  query.lean.mockReturnValue(query);
   return query;
 };
 
