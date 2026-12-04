@@ -444,6 +444,56 @@ describe("dashboard algorithm reference oracle", () => {
     );
   });
 
+  it("preserves balances with unpopulated ids returned by lean expense queries", () => {
+    const fixture = handFixtures[0];
+    const me = idOf(fixture.owner);
+    const rawExpenses = fixture.activeExpenses.map((expense) => ({
+      ...expense,
+      paidBy: idOf(expense.paidBy),
+      splits: expense.splits.map((split) => ({
+        ...split,
+        user: idOf(split.user),
+      })),
+    }));
+    const rawSettlements = fixture.relevantSettlements.map((settlement) => ({
+      ...settlement,
+      from: idOf(settlement.from),
+      to: idOf(settlement.to),
+    }));
+    const monthStart = monthStartForNow();
+
+    expect(
+      calculateNetBalances(
+        me,
+        fixture.friendships,
+        rawExpenses,
+        rawSettlements,
+      ),
+    ).toEqual(
+      referenceCalculateNetBalances(
+        me,
+        fixture.friendships,
+        rawExpenses,
+        rawSettlements,
+      ),
+    );
+    expect(
+      calculateDashboardSummary(
+        me,
+        rawExpenses,
+        rawSettlements,
+        monthStart,
+      ),
+    ).toEqual(
+      referenceCalculateDashboardSummary(
+        me,
+        rawExpenses,
+        rawSettlements,
+        monthStart,
+      ),
+    );
+  });
+
   it("matches the recent-transactions endpoint against the reference on randomized fixtures", async () => {
     await fc.assert(
       fc.asyncProperty(generatedFixture, async (fixture) => {
