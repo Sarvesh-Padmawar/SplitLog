@@ -29,7 +29,9 @@ export const getLedger = asyncHandler(async (req, res) => {
         { paidBy: me },
         { splits: { $elemMatch: { user: me } } },
       ],
-    })).populate("paidBy splits.user", "name username avatar");
+    }))
+      .select("_id paidBy splits")
+      .lean();
 
     // Fetch all accepted settlements
     const settlements = await Settlement.find({
