@@ -54,7 +54,9 @@ export const fetchDashboardSummary = async ({ userId }) => {
       { paidBy: me },
       { splits: { $elemMatch: { user: me } } },
     ],
-  })).populate("paidBy", "_id");
+  }))
+    .select("_id paidBy splits totalPaise date createdAt")
+    .lean();
 
   const summary = calculateDashboardSummary(
     me,
@@ -280,7 +282,9 @@ export const fetchFriendBalances = async ({ userId }) => {
       { paidBy: me },
       { splits: { $elemMatch: { user: me } } },
     ],
-  })).populate("paidBy splits.user", "name _id");
+  }))
+    .select("_id paidBy splits date createdAt")
+    .lean();
 
   const settlements = await Settlement.find({
     status: "accepted",
