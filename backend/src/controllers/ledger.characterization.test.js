@@ -71,6 +71,19 @@ const expenses = [
     "2026-03-02",
     5000,
   ),
+  {
+    ...makeExpense(
+      "333333333333333333333333",
+      { _id: ids.alice, name: "Alice" },
+      [
+        { user: { _id: ids.alice }, amountPaise: 990000, status: "accepted" },
+        { user: { _id: ids.bob }, amountPaise: 10000, status: "accepted" },
+      ],
+      "2026-03-03",
+      1000000,
+    ),
+    deletedAt: new Date("2026-03-03T00:00:00.000Z"),
+  },
 ];
 
 const settlements = [
@@ -110,7 +123,13 @@ beforeEach(() => {
     }),
   });
   mocks.friendshipFindOne.mockResolvedValue({ _id: "friendship-id" });
-  mocks.expenseFind.mockReturnValue(populateSortQuery(expenses));
+  mocks.expenseFind.mockImplementation((filter) =>
+    populateSortQuery(
+      expenses.filter(
+        (expense) => filter.deletedAt !== null || expense.deletedAt == null,
+      ),
+    ),
+  );
   mocks.settlementFind.mockReturnValue(populateSortQuery(settlements));
 });
 
@@ -153,5 +172,8 @@ describe("ledger response rupee characterization", () => {
         status: "partially_settled",
       },
     ]);
+    expect(mocks.expenseFind).toHaveBeenCalledWith(
+      expect.objectContaining({ deletedAt: null }),
+    );
   });
 });

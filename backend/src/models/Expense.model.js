@@ -57,6 +57,29 @@ const expenseSchema = new mongoose.Schema(
       minlength: 1,
       maxlength: 128,
     },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    deletedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    deleteReason: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    revisionCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+      validate: {
+        validator: Number.isSafeInteger,
+        message: "Revision count must be a safe integer.",
+      },
+    },
 
     splits: {
       type: [splitSchema],
@@ -94,9 +117,18 @@ const expenseSchema = new mongoose.Schema(
 
 
 // Compound indexes for optimized query performance and preventing in-memory sorts
-expenseSchema.index({ paidBy: 1, date: -1 });
-expenseSchema.index({ "splits.user": 1, date: -1 });
-expenseSchema.index({ group: 1, date: -1 });
+expenseSchema.index(
+  { paidBy: 1, date: -1 },
+  { partialFilterExpression: { deletedAt: null } },
+);
+expenseSchema.index(
+  { "splits.user": 1, date: -1 },
+  { partialFilterExpression: { deletedAt: null } },
+);
+expenseSchema.index(
+  { group: 1, date: -1 },
+  { partialFilterExpression: { deletedAt: null } },
+);
 expenseSchema.index(
   { paidBy: 1, clientRequestId: 1 },
   {

@@ -7,6 +7,7 @@ SplitLog is a web app for recording shared expenses and tracking who owes whom. 
 - Email/password and Google sign-in, email verification, and password reset
 - Friend requests and friend search
 - Personal expense splitting and group expense creation
+- Expense revision history with soft deletion
 - Group membership and group balance views
 - Settlement requests and responses
 - Notifications and live updates through Socket.IO
@@ -104,6 +105,7 @@ Pop-Location
 
 - Expense, split, settlement, and settlement-allocation amounts are stored as safe integer paise. API and socket payloads keep rupee-valued amount fields through a serialization boundary. Split allocation uses deterministic largest-remainder allocation; equal remainders go to earlier participants, with the payer first where applicable.
 - Financial transactions commit before their notifications are delivered; failed or rolled-back transactions do not emit those notifications.
+- Expense changes are recorded as append-only revisions in the same transaction. Deleted expenses are tombstoned and excluded from active balances, history, and settlement allocation.
 - API errors use a consistent JSON message contract and operational HTTP status.
 - CORS controls which browser origins may read cross-origin responses. The API also checks Origin/Referer on cookie-authenticated unsafe methods; CORS alone is not CSRF protection.
 - Express 5 request sanitization is implemented in-place for body and params, with a sanitized query parser rather than reassigning the read-only `req.query`.
@@ -119,7 +121,7 @@ Pop-Location
 
 ## Local demo data
 
-Only run the reset-and-seed command against a throwaway database. It deletes existing SplitLog users, friendships, groups, expenses, settlements, friend requests, and notifications before creating demo data.
+Only run the reset-and-seed command against a throwaway database. It deletes existing SplitLog users, friendships, groups, expenses, expense revisions, settlements, friend requests, and notifications before creating demo data.
 
 ```powershell
 Push-Location backend

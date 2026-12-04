@@ -23,6 +23,18 @@ import {
   findExpenseByClientRequestId,
   isDuplicateKeyError,
 } from "../expenses/expenseIdempotency.js";
+import {
+  activeExpenseFilter,
+  createExpenseSnapshot,
+  incrementExpenseRevision,
+} from "../../utils/expenseRevisions.js";
+
+const createExpenseRevision = async (revision, session) => {
+  const { default: ExpenseRevision } = await import(
+    "../../models/ExpenseRevision.model.js"
+  );
+  return ExpenseRevision.create([revision], { session });
+};
 
 const signedPaiseToRupees = (amountPaise) =>
   amountPaise < 0
@@ -511,6 +523,23 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
         { session },
       );
 
+      expense = await incrementExpenseRevision({
+        Expense,
+        expenseId: createdExpense._id,
+        session,
+      });
+      await createExpenseRevision(
+        {
+          expenseId: expense._id,
+          revisionNumber: expense.revisionCount,
+          action: "created",
+          actor: paidById,
+          before: null,
+          after: createExpenseSnapshot(expense),
+        },
+        session,
+      );
+
       // 7. Invalidate dashboard caches atomically.
       // 7. Invalidate dashboard and group balance caches atomically.
       await incrementDashboardVersions([...participants], session);
@@ -520,7 +549,6 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
         session,
       );
 
-      expense = createdExpense;
     });
   } catch (error) {
     if (clientRequestId && isDuplicateKeyError(error)) {
@@ -621,10 +649,9 @@ export const getGroupExpenses = async (userId, groupId) => {
   }
 
   // 2. Return populated group expenses
-  const expenses = await Expense.find({
+  const expenses = await Expense.find(activeExpenseFilter({
     group: groupId,
-    isActive: { $ne: false },
-  })
+  }))
     .sort({ date: -1, createdAt: -1 })
     .populate("paidBy", "name username email avatar")
     .populate("splits.user", "name username email avatar");
@@ -709,10 +736,9 @@ export const calculateGroupBalances = async (userId, groupId) => {
   );
 
   // 4. Fetch all group expenses (non-deleted ones)
-  const expenses = await Expense.find({
+  const expenses = await Expense.find(activeExpenseFilter({
     group: groupId,
-    isActive: { $ne: false },
-  });
+  }));
 
   // 5. Calculate total expenses and net balances
   let totalExpensesPaise = 0;
@@ -1116,12 +1142,11 @@ export const settleUpGroup = async (
       }
 
       // 4. Fetch eligible expenses in this group only.
-      const eligibleExpenses = await Expense.find({
+      const eligibleExpenses = await Expense.find(activeExpenseFilter({
         group: groupId,
-        isActive: { $ne: false },
         paidBy: toUserId,
         "splits.user": fromUserId,
-      }).session(session);
+      })).session(session);
 
       // 5. Fetch accepted settlements between these two members.
       const acceptedSettlements = await Settlement.find({
@@ -1225,7 +1250,7 @@ export const settleUpGroup = async (
 
       for (const expenseId of sortedExpenseIds) {
         const lockedExpense = await Expense.findOneAndUpdate(
-          { _id: expenseId },
+          activeExpenseFilter({ _id: expenseId }),
           { $inc: { settlementLockVersion: 1 } },
           { new: true, session },
         );

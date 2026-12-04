@@ -32,6 +32,10 @@ describe("rupee API and socket serialization", () => {
       _id: "expense-id",
       totalPaise: 1234,
       currency: "INR",
+      deletedAt: null,
+      deletedBy: null,
+      deleteReason: null,
+      revisionCount: 1,
       splits: [
         { user: "payer-id", amountPaise: 500, status: "accepted" },
         { user: "friend-id", amountPaise: 734, status: "pending" },
@@ -46,6 +50,10 @@ describe("rupee API and socket serialization", () => {
 
     expect(expense.totalAmount).toBe(12.34);
     expect(expense.currency).toBeUndefined();
+    expect(expense.deletedAt).toBeUndefined();
+    expect(expense.deletedBy).toBeUndefined();
+    expect(expense.deleteReason).toBeUndefined();
+    expect(expense.revisionCount).toBeUndefined();
     expect(expense.splits.map(({ amount }) => amount)).toEqual([5, 7.34]);
     expect(settlement.amount).toBe(7.34);
     expect(settlement.currency).toBeUndefined();
@@ -71,5 +79,29 @@ describe("rupee API and socket serialization", () => {
     expect(notification.settlement.amount).toBe(25);
     expect(notification.settlement.allocations[0].amount).toBe(25);
     expectNoPaiseKeys(notification);
+  });
+
+  it("serializes revision snapshots with rupee values and no paise keys", () => {
+    const revision = serializeMoneyPayload({
+      action: "edited",
+      before: {
+        totalPaise: 10000,
+        splits: [{ amountPaise: 3334 }],
+      },
+      after: {
+        totalPaise: 10001,
+        splits: [{ amountPaise: 3333 }],
+      },
+    });
+
+    expect(revision.before).toEqual({
+      totalAmount: 100,
+      splits: [{ amount: 33.34 }],
+    });
+    expect(revision.after).toEqual({
+      totalAmount: 100.01,
+      splits: [{ amount: 33.33 }],
+    });
+    expectNoPaiseKeys(revision);
   });
 });

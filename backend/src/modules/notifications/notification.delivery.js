@@ -1,11 +1,16 @@
 import { socketManager } from "../../socket/socketManager.js";
 import { serializeMoneyPayload } from "../../utils/moneySerialization.js";
+import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
 
 export const emitNotificationCreated = async (notification) => {
   try {
     const populated = await notification.populate([
       { path: "sender", select: "name username" },
-      { path: "expense", select: "totalPaise currency description category" },
+      {
+        path: "expense",
+        match: activeExpenseFilter(),
+        select: "totalPaise currency description category",
+      },
       { path: "settlement", select: "amountPaise currency status from to" },
     ]);
 

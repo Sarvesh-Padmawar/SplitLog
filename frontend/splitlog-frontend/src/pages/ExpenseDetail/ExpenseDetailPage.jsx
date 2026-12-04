@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -186,8 +186,11 @@ export default function ExpenseDetailPage() {
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
+  const [revisions, setRevisions] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
 
-  const fetchExpense = async () => {
+  const fetchExpense = useCallback(async () => {
     try {
       const { data } = await api.get(`/expenses/${expenseId}`);
       setExpense(data);
@@ -197,12 +200,27 @@ export default function ExpenseDetailPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [expenseId, navigate]);
+
+  const fetchRevisions = useCallback(async () => {
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const { data } = await api.get(`/expenses/${expenseId}/revisions`);
+      setRevisions(data.revisions || []);
+    } catch (err) {
+      setHistoryError(
+        err.response?.data?.message || "Failed to load expense history",
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [expenseId]);
 
   useEffect(() => {
     fetchExpense();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expenseId]);
+    fetchRevisions();
+  }, [fetchExpense, fetchRevisions]);
 
   useEffect(() => {
     if (!socket || !expenseId) return;
@@ -211,6 +229,7 @@ export default function ExpenseDetailPage() {
       const updatedId = updatedExpense?._id || updatedExpense?.id || updatedExpense;
       if (updatedId?.toString() === expenseId.toString()) {
         fetchExpense();
+        fetchRevisions();
       }
     };
 
@@ -229,7 +248,7 @@ export default function ExpenseDetailPage() {
       socket.off("expense_updated", handleExpenseUpdated);
       socket.off("expense_deleted", handleExpenseDeleted);
     };
-  }, [socket, expenseId, navigate]);
+  }, [socket, expenseId, navigate, fetchExpense, fetchRevisions]);
 
   const handleDelete = async () => {
     if (!window.confirm("Delete this expense? This cannot be undone.")) return;
@@ -246,6 +265,11 @@ export default function ExpenseDetailPage() {
   };
 
   const fmt = (n) => `₹${Number(n ?? 0).toLocaleString("en-IN")}`;
+  const fmtHistoryAmount = (n) =>
+    `₹${Number(n ?? 0).toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
   const dateStr = expense
     ? new Date(expense.date || expense.createdAt).toLocaleDateString("en-IN", {
         day: "numeric",
@@ -412,6 +436,54 @@ export default function ExpenseDetailPage() {
                 )}
               </div>
             )}
+
+            <section className="glass rounded-2xl p-5 flex-shrink-0">
+              <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-3">
+                History
+              </h2>
+              {historyLoading ? (
+                <p className="text-sm text-gray-500">Loading history…</p>
+              ) : historyError ? (
+                <p className="text-sm text-red-400">{historyError}</p>
+              ) : revisions.length === 0 ? (
+                <p className="text-sm text-gray-500">No history yet.</p>
+              ) : (
+                <ol className="space-y-3">
+                  {revisions.map((revision) => {
+                    const beforeAmount = revision.before?.totalAmount;
+                    const afterAmount = revision.after?.totalAmount;
+                    const amountText =
+                      beforeAmount !== undefined && afterAmount !== undefined
+                        ? `${fmtHistoryAmount(beforeAmount)} → ${fmtHistoryAmount(afterAmount)}`
+                        : fmtHistoryAmount(afterAmount ?? beforeAmount);
+
+                    return (
+                      <li
+                        key={`${revision.expenseId}-${revision.revisionNumber}`}
+                        className="border-l border-white/10 pl-3"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-sm font-medium capitalize text-gray-200">
+                            {revision.action}
+                          </span>
+                          <time className="text-xs text-gray-500">
+                            {new Date(revision.createdAt).toLocaleString("en-IN")}
+                          </time>
+                        </div>
+                        <p className="text-xs text-gray-400 mt-1">
+                          {revision.actor?.name || revision.actor?.username || "Unknown"} · {amountText}
+                        </p>
+                        {revision.reason && (
+                          <p className="text-xs text-gray-500 mt-1">
+                            {revision.reason}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </section>
             </div>
 
             {/* ── RIGHT COLUMN: Participants & Progress ──────────────── */}
@@ -471,7 +543,10 @@ export default function ExpenseDetailPage() {
           open={showEdit}
           onClose={() => setShowEdit(false)}
           existingExpense={expense}
-          onSuccess={fetchExpense}
+          onSuccess={async () => {
+            await fetchExpense();
+            await fetchRevisions();
+          }}
         />
       )}
     </div>

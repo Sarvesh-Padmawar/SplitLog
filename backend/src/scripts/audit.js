@@ -6,6 +6,7 @@ import Friendship from "../models/Friendship.model.js";
 import User from "../models/User.model.js";
 import { calculateFriendBalance, calculateDashboardSummary, calculateNetBalances } from "../utils/balanceUtils.js";
 import { add, formatRupees } from "../utils/money.js";
+import { activeExpenseFilter } from "../utils/expenseRevisions.js";
 
 dotenv.config({ path: "./.env" });
 
@@ -26,7 +27,7 @@ async function run() {
       console.log(`Auditing from user perspective: ${meUser.name} (${meUser.username}) ID: ${me}`);
       console.log(`======================================================`);
 
-    const expenses = await Expense.find({}).populate("paidBy splits.user", "name username");
+    const expenses = await Expense.find(activeExpenseFilter({})).populate("paidBy splits.user", "name username");
     const settlements = await Settlement.find({}).populate("from to", "name username");
     const friendships = await Friendship.find({
       $or: [{ user1: me }, { user2: me }],

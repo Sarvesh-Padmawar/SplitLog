@@ -15,12 +15,28 @@ import { ApiError } from "../../utils/ApiError.js";
 import { allocate } from "./splitEngine.js";
 import { formatRupees, sum, subtract } from "../../utils/money.js";
 import { paiseToRupees, rupeesToPaise } from "./expenseMoney.js";
-import { serializeExpense } from "../../utils/moneySerialization.js";
+import {
+  serializeExpense,
+  serializeMoneyPayload,
+} from "../../utils/moneySerialization.js";
 import {
   assertSameExpenseRequest,
   findExpenseByClientRequestId,
   isDuplicateKeyError,
 } from "./expenseIdempotency.js";
+import {
+  activeExpenseFilter,
+  createExpenseSnapshot,
+  expenseSnapshotsEqual,
+  incrementExpenseRevision,
+} from "../../utils/expenseRevisions.js";
+
+const createExpenseRevision = async (revision, session) => {
+  const { default: ExpenseRevision } = await import(
+    "../../models/ExpenseRevision.model.js"
+  );
+  return ExpenseRevision.create([revision], { session });
+};
 
 const getAcceptedGroupSplitSignature = (paidBy, splits) =>
   JSON.stringify([
@@ -125,9 +141,24 @@ export const createExpense = async ({
         { session }
       );
 
-      await incrementDashboardVersions([...participants], session);
+      expense = await incrementExpenseRevision({
+        Expense,
+        expenseId: createdExpense._id,
+        session,
+      });
+      await createExpenseRevision(
+        {
+          expenseId: expense._id,
+          revisionNumber: expense.revisionCount,
+          action: "created",
+          actor: paidBy,
+          before: null,
+          after: createExpenseSnapshot(expense),
+        },
+        session,
+      );
 
-      expense = createdExpense;
+      await incrementDashboardVersions([...participants], session);
     });
   } catch (error) {
     if (clientRequestId && isDuplicateKeyError(error)) {
@@ -254,8 +285,8 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
     await session.withTransaction(async () => {
       readNotification = undefined;
 
-      expense = await Expense.findOneAndUpdate(
-        {
+      const beforeExpense = await Expense.findOne(
+        activeExpenseFilter({
           _id: expenseId,
           splits: {
             $elemMatch: {
@@ -263,7 +294,43 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
               status: "pending",
             },
           },
-        },
+        }),
+      ).session(session);
+
+      if (!beforeExpense) {
+        const existingExpense = await Expense.findOne(
+          activeExpenseFilter({ _id: expenseId }),
+        ).session(session);
+
+        if (!existingExpense) {
+          throw new ApiError(404, "Expense not found");
+        }
+
+        const splitExists = existingExpense.splits.some(
+          (s) => s.user.toString() === userId.toString(),
+        );
+
+        if (!splitExists) {
+          throw new ApiError(403, "You are not part of this expense");
+        }
+
+        const split = existingExpense.splits.find(
+          (s) => s.user.toString() === userId.toString(),
+        );
+        throw new ApiError(400, `Split already ${split.status}`);
+      }
+
+      const beforeSnapshot = createExpenseSnapshot(beforeExpense);
+      expense = await Expense.findOneAndUpdate(
+        activeExpenseFilter({
+          _id: expenseId,
+          splits: {
+            $elemMatch: {
+              user: userId,
+              status: "pending",
+            },
+          },
+        }),
         {
           $set: {
             "splits.$.status": status,
@@ -277,7 +344,9 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
       );
 
       if (!expense) {
-        const existingExpense = await Expense.findById(expenseId).session(session);
+        const existingExpense = await Expense.findOne(
+          activeExpenseFilter({ _id: expenseId }),
+        ).session(session);
 
         if (!existingExpense) {
           throw new ApiError(404, "Expense not found");
@@ -297,6 +366,24 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
 
         throw new ApiError(400, `Split already ${split.status}`);
       }
+
+      const revisionedExpense = await incrementExpenseRevision({
+        Expense,
+        expenseId: expense._id,
+        session,
+      });
+      expense.revisionCount = revisionedExpense.revisionCount;
+      await createExpenseRevision(
+        {
+          expenseId: expense._id,
+          revisionNumber: expense.revisionCount,
+          action: "edited",
+          actor: userId,
+          before: beforeSnapshot,
+          after: createExpenseSnapshot(expense),
+        },
+        session,
+      );
 
       const participants = [
         expense.paidBy,
@@ -416,11 +503,14 @@ export const updateExpense = async ({
   let updatedExpense;
   let oldParticipants = [];
   let groupBalanceVersion;
+  let changed = false;
 
   try {
     await session.withTransaction(async () => {
       // Fetch the latest expense inside the transaction.
-      const expense = await Expense.findById(expenseId).session(session);
+      const expense = await Expense.findOne(
+        activeExpenseFilter({ _id: expenseId }),
+      ).session(session);
 
       if (!expense) {
         throw new ApiError(404, "Expense not found");
@@ -434,7 +524,7 @@ export const updateExpense = async ({
 
       // Acquire a write lock to coordinate with settlement creation.
       await Expense.updateOne(
-        { _id: expenseId },
+        activeExpenseFilter({ _id: expenseId }),
         { $inc: { settlementLockVersion: 1 } },
         { session }
       );
@@ -466,6 +556,7 @@ export const updateExpense = async ({
       }
 
       let finalSplits = [];
+      const beforeSnapshot = createExpenseSnapshot(expense);
 
       // Group expense edit logic.
       if (expense.group) {
@@ -585,16 +676,51 @@ export const updateExpense = async ({
         });
       }
 
+      const prospectiveExpense = {
+        ...(expense.toObject ? expense.toObject() : expense),
+        totalPaise,
+        currency: "INR",
+        splits: finalSplits,
+        description,
+        location,
+        category: category || expense.category,
+        date: date || expense.date,
+      };
+      const afterSnapshot = createExpenseSnapshot(prospectiveExpense);
+
+      if (expenseSnapshotsEqual(beforeSnapshot, afterSnapshot)) {
+        updatedExpense = expense;
+        return;
+      }
+
       expense.totalPaise = totalPaise;
       expense.currency = "INR";
       expense.splits = finalSplits;
       expense.description = description;
       expense.location = location;
-
       if (category) expense.category = category;
       if (date) expense.date = date;
 
+      const revisionedExpense = await incrementExpenseRevision({
+        Expense,
+        expenseId,
+        session,
+      });
+      expense.revisionCount = revisionedExpense.revisionCount;
+
       await expense.save({ session });
+      await createExpenseRevision(
+        {
+          expenseId: expense._id,
+          revisionNumber: expense.revisionCount,
+          action: "edited",
+          actor: userId,
+          before: beforeSnapshot,
+          after: createExpenseSnapshot(expense),
+        },
+        session,
+      );
+      changed = true;
 
       // Include old and new participants to refresh everyone affected.
       const affectedParticipants = [
@@ -623,6 +749,10 @@ export const updateExpense = async ({
     });
   } finally {
     await session.endSession();
+  }
+
+  if (!changed) {
+    return updatedExpense;
   }
 
   if (groupBalanceVersion !== undefined) {
@@ -708,7 +838,7 @@ export const updateExpense = async ({
  * Deletes an expense. Cleans up references in Settlements.
  */
 
-export const removeExpense = async ({ userId, expenseId }) => {
+export const removeExpense = async ({ userId, expenseId, deleteReason }) => {
   const session = await mongoose.startSession();
 
   let deletedExpense;
@@ -718,7 +848,9 @@ export const removeExpense = async ({ userId, expenseId }) => {
   try {
     await session.withTransaction(async () => {
       // Fetch the latest expense inside the transaction.
-      const expense = await Expense.findById(expenseId).session(session);
+      const expense = await Expense.findOne(
+        activeExpenseFilter({ _id: expenseId }),
+      ).session(session);
 
       if (!expense) {
         throw new ApiError(404, "Expense not found");
@@ -731,7 +863,7 @@ export const removeExpense = async ({ userId, expenseId }) => {
       }
       // Acquire a write lock to coordinate with settlement creation.
       await Expense.updateOne(
-        { _id: expenseId },
+        activeExpenseFilter({ _id: expenseId }),
         { $inc: { settlementLockVersion: 1 } },
         { session }
       );
@@ -785,15 +917,31 @@ export const removeExpense = async ({ userId, expenseId }) => {
         ...expense.splits.map((s) => s.user),
       ];
 
-      // Delete expense.
-      const deleteResult = await Expense.deleteOne(
-        { _id: expenseId },
-        { session }
-      );
+      const beforeSnapshot = createExpenseSnapshot(expense);
+      const tombstone = await incrementExpenseRevision({
+        Expense,
+        expenseId,
+        session,
+        set: {
+          deletedAt: new Date(),
+          deletedBy: userId,
+          ...(deleteReason ? { deleteReason } : {}),
+        },
+      });
+      deletedExpense = tombstone;
 
-      if (deleteResult.deletedCount !== 1) {
-        throw new ApiError(409, "Expense could not be deleted");
-      }
+      await createExpenseRevision(
+        {
+          expenseId,
+          revisionNumber: tombstone.revisionCount,
+          action: "deleted",
+          actor: userId,
+          reason: deleteReason,
+          before: beforeSnapshot,
+          after: null,
+        },
+        session,
+      );
 
       // Remove references from all settlements.
       await Settlement.updateMany(
@@ -812,7 +960,6 @@ export const removeExpense = async ({ userId, expenseId }) => {
         );
       }
 
-      deletedExpense = expense;
     });
   } finally {
     await session.endSession();
@@ -883,7 +1030,7 @@ export const removeExpense = async ({ userId, expenseId }) => {
  * Fetches the detail view of a single expense with full dynamic settlement context.
  */
 export const fetchExpenseDetails = async ({ userId, expenseId }) => {
-  const expense = await Expense.findById(expenseId)
+  const expense = await Expense.findOne(activeExpenseFilter({ _id: expenseId }))
     .populate("paidBy", "name username _id avatar")
     .populate("splits.user", "name username _id avatar")
     .populate("group", "name _id");
@@ -981,4 +1128,42 @@ export const fetchExpenseDetails = async ({ userId, expenseId }) => {
       name: expense.group.name,
     } : null,
   };
+};
+
+export const fetchExpenseRevisions = async ({ userId, expenseId }) => {
+  const expense = await Expense.findById(expenseId).select(
+    "paidBy splits group",
+  );
+  if (!expense) {
+    throw new ApiError(404, "Expense not found");
+  }
+
+  const requesterId = userId.toString();
+  const isPayer = expense.paidBy.toString() === requesterId;
+  const isSplitParticipant = expense.splits.some(
+    (split) => split.user.toString() === requesterId,
+  );
+
+  let isGroupMember = false;
+  if (expense.group) {
+    const { default: Group } = await import("../../models/Group.model.js");
+    const group = await Group.findById(expense.group).select("members");
+    isGroupMember = Boolean(
+      group?.members.some((member) => member.toString() === requesterId),
+    );
+  }
+
+  if (!isPayer && !isSplitParticipant && !isGroupMember) {
+    throw new ApiError(403, "Access denied");
+  }
+
+  const { default: ExpenseRevision } = await import(
+    "../../models/ExpenseRevision.model.js"
+  );
+  const revisions = await ExpenseRevision.find({ expenseId })
+    .sort({ revisionNumber: 1 })
+    .populate("actor", "name username avatar")
+    .lean();
+
+  return revisions.map(serializeMoneyPayload);
 };

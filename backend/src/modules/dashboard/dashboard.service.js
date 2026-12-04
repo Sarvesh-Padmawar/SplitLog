@@ -13,6 +13,7 @@ import { add } from "../../utils/money.js";
 import { paiseToRupees } from "../expenses/expenseMoney.js";
 import User from "../../models/User.model.js";
 import { getCache, setCache } from "../../utils/cache.js";
+import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
 /**
  * Compiles aggregated dashboard summary values.
  */
@@ -47,12 +48,12 @@ export const fetchDashboardSummary = async ({ userId }) => {
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
   // Fetch expenses involving user
-  const expenses = await Expense.find({
+  const expenses = await Expense.find(activeExpenseFilter({
     $or: [
       { paidBy: me },
       { splits: { $elemMatch: { user: me } } },
     ],
-  }).populate("paidBy", "_id");
+  })).populate("paidBy", "_id");
 
   const summary = calculateDashboardSummary(
     me,
@@ -74,12 +75,12 @@ export const fetchRecentTransactions = async ({ userId }) => {
   const me = userId.toString();
 
   // 1 Batch-fetch all relevant expenses upfront
-  const expenses = await Expense.find({
+  const expenses = await Expense.find(activeExpenseFilter({
     $or: [
       { paidBy: me },
       { splits: { $elemMatch: { user: me } } },
     ],
-  })
+  }))
     .populate("paidBy", "name _id")
     .populate("splits.user", "name _id");
 
@@ -87,7 +88,11 @@ export const fetchRecentTransactions = async ({ userId }) => {
   const allSettlements = await Settlement.find({
     status: "accepted",
     $or: [{ from: me }, { to: me }],
-  }).populate("expenses", "_id");
+  }).populate({
+    path: "expenses",
+    match: activeExpenseFilter(),
+    select: "_id",
+  });
 
 
 
@@ -272,12 +277,12 @@ export const fetchFriendBalances = async ({ userId }) => {
 
   if (friendships.length === 0) return [];
 
-  const expenses = await Expense.find({
+  const expenses = await Expense.find(activeExpenseFilter({
     $or: [
       { paidBy: me },
       { splits: { $elemMatch: { user: me } } },
     ],
-  }).populate("paidBy splits.user", "name _id");
+  })).populate("paidBy splits.user", "name _id");
 
   const settlements = await Settlement.find({
     status: "accepted",
@@ -317,13 +322,13 @@ export const fetchChartData = async ({ userId }) => {
   const thirtyDaysAgo = new Date();
   thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
-  const expenses = await Expense.find({
+  const expenses = await Expense.find(activeExpenseFilter({
     date: { $gte: thirtyDaysAgo },
     $or: [
       { paidBy: me },
       { splits: { $elemMatch: { user: me } } },
     ],
-  }).populate("paidBy", "_id");
+  })).populate("paidBy", "_id");
 
   const trendMap = {};
   const CATEGORY_COLORS = {

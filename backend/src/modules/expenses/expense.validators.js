@@ -132,6 +132,17 @@ export const validateSplitPreviewInput = (data) => {
   return { error: null, value };
 };
 
+export const validateExpenseIdInput = (expenseId) => {
+  const { error, value } = Joi.string()
+    .pattern(/^[0-9a-fA-F]{24}$/)
+    .required()
+    .validate(expenseId);
+  if (error) {
+    return { error: "Invalid expense ID" };
+  }
+  return { error: null, value };
+};
+
 export const validateRespondToSplitInput = (data) => {
   const status = data?.status;
   if (typeof status !== "string" || !status) {
