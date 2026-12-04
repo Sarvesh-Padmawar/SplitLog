@@ -25,7 +25,10 @@ export const registerSocketHandlers = (io) => {
 
     // Auto-join active group rooms for the user
     try {
-      const groups = await Group.find({ isActive: true, members: userId }).select("_id");
+      const groups = await Group.find({
+        isActive: true,
+        members: { $elemMatch: { user: userId, status: "active" } },
+      }).select("_id");
       groups.forEach((group) => {
         const groupRoomName = `group:${group._id}`;
         socket.join(groupRoomName);

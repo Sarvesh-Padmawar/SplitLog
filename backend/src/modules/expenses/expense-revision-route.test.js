@@ -162,7 +162,9 @@ describe("expense revision history endpoint", () => {
       }),
     });
     mocks.groupFindById.mockReturnValue({
-      select: vi.fn().mockResolvedValue({ members: [outsiderId] }),
+      select: vi.fn().mockResolvedValue({
+        members: [{ user: outsiderId, status: "active" }],
+      }),
     });
     mocks.revisionFind.mockReturnValue(revisionQuery([]));
 

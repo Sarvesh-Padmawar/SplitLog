@@ -103,7 +103,10 @@ beforeEach(() => {
     Promise.resolve(activeResult(filter).length),
   );
   mocks.groupFindOne.mockResolvedValue({
-    members: [payerId, friendId],
+    members: [
+      { user: payerId, status: "active" },
+      { user: friendId, status: "active" },
+    ],
   });
   mocks.friendshipFindOne.mockReturnValue({
     lean: vi.fn().mockResolvedValue({ _id: "friendship" }),

@@ -331,7 +331,10 @@ describe("real tombstone reads and money serialization", () => {
     const group = await Group.create({
       name: "Ledger group",
       createdBy: payer._id,
-      members: [payer._id, friend._id],
+      members: [
+        { user: payer._id, status: "active" },
+        { user: friend._id, status: "active" },
+      ],
     });
     const now = new Date();
     const activeExpense = await seedExpense({ payer, friend, group, date: now });
@@ -382,7 +385,10 @@ describe("real tombstone reads and money serialization", () => {
     const group = await Group.create({
       name: "Odd paise group",
       createdBy: first._id,
-      members: [first._id, second._id, third._id],
+      members: [first._id, second._id, third._id].map((user) => ({
+        user,
+        status: "active",
+      })),
     });
 
     await Expense.create([

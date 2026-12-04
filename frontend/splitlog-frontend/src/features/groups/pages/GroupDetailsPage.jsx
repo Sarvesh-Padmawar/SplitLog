@@ -168,6 +168,15 @@ export default function GroupDetailsPage() {
   const creatorId = createdBy;
   const currentUserId = user?.id || user?._id;
   const isCurrentUserCreator = currentUserId === creatorId;
+  const isCurrentUserActive = members.some(
+    (member) => String(member._id) === String(currentUserId),
+  );
+  const formerBalances = groupBalances.filter(
+    (member) => member.status === "left" || member.status === "removed",
+  );
+  const activeBalances = groupBalances.filter(
+    (member) => !member.status || member.status === "active",
+  );
 
   // Handle member actions
   const handleAddMember = async (usernameToAdd) => {
@@ -314,13 +323,15 @@ export default function GroupDetailsPage() {
                   <Receipt size={16} className="text-emerald-500" />
                   Expenses
                 </h3>
-                <button
-                  onClick={() => setIsExpenseModalOpen(true)}
-                  className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 hover:bg-emerald-500/15 text-emerald-400 text-xs font-semibold transition"
-                >
-                  <Plus size={14} />
-                  Add Expense
-                </button>
+                {isCurrentUserActive && (
+                  <button
+                    onClick={() => setIsExpenseModalOpen(true)}
+                    className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 hover:bg-emerald-500/15 text-emerald-400 text-xs font-semibold transition"
+                  >
+                    <Plus size={14} />
+                    Add Expense
+                  </button>
+                )}
               </div>
 
               {/* Expenses List body */}
@@ -434,10 +445,10 @@ export default function GroupDetailsPage() {
                         <AlertTriangle size={14} className="shrink-0" />
                         <span>{balancesError}</span>
                       </div>
-                    ) : groupBalances.length === 0 ? (
+                    ) : activeBalances.length === 0 ? (
                       <p className="p-5 text-center text-xs text-gray-500 font-sans">No member balances calculated</p>
                     ) : (
-                      groupBalances.map(({ user: balanceUser, balance }) => {
+                      activeBalances.map(({ user: balanceUser, balance }) => {
                         const isPositive = balance > 0.01;
                         const isNegative = balance < -0.01;
                         
@@ -462,6 +473,42 @@ export default function GroupDetailsPage() {
                     )}
                   </div>
                 </div>
+
+                {formerBalances.length > 0 && (
+                  <div className="glass rounded-2xl border border-white/[0.06] overflow-hidden">
+                    <div className="px-5 py-4 border-b border-white/[0.06] bg-surface-200/50">
+                      <h3 className="text-xs font-semibold text-gray-200 uppercase tracking-wider font-brand">
+                        Former Members
+                      </h3>
+                    </div>
+                    <div className="divide-y divide-white/[0.04]">
+                      {formerBalances.map(({ user: formerUser, status, balance }) => (
+                        <div
+                          key={formerUser._id}
+                          className="flex justify-between items-center px-5 py-4"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-gray-200 truncate">
+                              {formerUser.name}
+                            </p>
+                            <p className="text-[10px] text-gray-500 capitalize">
+                              {status}
+                            </p>
+                          </div>
+                          <p className={`text-sm font-bold font-sans ${
+                            balance > 0.01
+                              ? "text-emerald-400"
+                              : balance < -0.01
+                                ? "text-red-400"
+                                : "text-gray-500"
+                          }`}>
+                            {balance > 0.01 ? "+" : ""}₹{Math.abs(balance).toFixed(2)}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Optimized Settlements Recommendations */}
                 <div className="glass rounded-2xl border border-white/[0.06] overflow-hidden flex flex-col animate-fadeIn">
@@ -563,15 +610,18 @@ export default function GroupDetailsPage() {
                 <Info size={16} className="text-gray-500 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-                    Member Access
+                    {isCurrentUserActive ? "Member Access" : "Former Member Access"}
                   </h4>
                   <p className="text-xs text-gray-500 leading-relaxed">
-                    You are viewing this group as a member. Only the creator has privileges to add or remove members.
+                    {isCurrentUserActive
+                      ? "You are viewing this group as an active member. Only the creator has privileges to add or remove members."
+                      : "You can view this group's expenses and balances and settle your outstanding balance. Other group actions are unavailable."}
                   </p>
                 </div>
               </div>
 
-              <div className="glass rounded-2xl p-6 border border-white/[0.06] space-y-4">
+              {isCurrentUserActive && (
+                <div className="glass rounded-2xl p-6 border border-white/[0.06] space-y-4">
                 <h3 className="font-brand font-semibold text-gray-200 text-sm uppercase tracking-wider flex items-center gap-2">
                   <AlertTriangle size={16} className="text-red-400" />
                   Leave Group
@@ -587,7 +637,8 @@ export default function GroupDetailsPage() {
                 >
                   Leave Group
                 </button>
-              </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -612,13 +663,15 @@ export default function GroupDetailsPage() {
       />
 
       {/* Create Group Expense Modal */}
-      <CreateGroupExpenseModal
-        open={isExpenseModalOpen}
-        onClose={() => setIsExpenseModalOpen(false)}
-        onSubmit={handleCreateExpense}
-        members={members}
-        loading={actionLoading}
-      />
+      {isCurrentUserActive && (
+        <CreateGroupExpenseModal
+          open={isExpenseModalOpen}
+          onClose={() => setIsExpenseModalOpen(false)}
+          onSubmit={handleCreateExpense}
+          members={members}
+          loading={actionLoading}
+        />
+      )}
     </div>
   );
 }

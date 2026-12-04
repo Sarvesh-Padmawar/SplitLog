@@ -113,7 +113,10 @@ const makeSession = () => ({
 });
 
 const group = {
-  members: [payerId, friendOneId, friendTwoId],
+  members: [payerId, friendOneId, friendTwoId].map((user) => ({
+    user,
+    status: "active",
+  })),
 };
 
 const makeExpenseDocument = () => ({

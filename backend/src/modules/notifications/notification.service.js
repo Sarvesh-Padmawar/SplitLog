@@ -15,6 +15,7 @@ import {
   logGroupBalanceInvalidation,
 } from "../../utils/groupBalanceVersion.js";
 import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
+import { serializeGroupMembership } from "../../utils/groupMembers.js";
 /**
  * Fetches the paginated list of notifications and aggregates total unread badge counts.
  */
@@ -201,13 +202,13 @@ export const processSettlementResponse = async ({
       const group = await Group.findOne({
         _id: settlement.group,
         isActive: true,
-      }).populate("members", "name username email");
+      }).populate("members.user", "name username email");
 
       if (group) {
         socketManager.sendToRoom(
           `group:${settlement.group}`,
           "group_updated",
-          group
+          serializeGroupMembership(group)
         );
       }
     } catch (err) {

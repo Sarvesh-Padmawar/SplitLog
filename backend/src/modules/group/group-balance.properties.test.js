@@ -73,9 +73,12 @@ beforeEach(() => {
     _id: groupId,
     balanceVersion: 1,
     members: ids.map((_id, index) => ({
-      _id,
-      name: `Member ${index}`,
-      email: `member${index}@example.test`,
+      user: {
+        _id,
+        name: `Member ${index}`,
+        email: `member${index}@example.test`,
+      },
+      status: "active",
     })),
   };
   expenses = [];

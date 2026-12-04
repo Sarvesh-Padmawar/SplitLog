@@ -9,6 +9,7 @@ import { socketManager } from "../socket/socketManager.js";
 import User from "../models/User.model.js";
 import Group from "../models/Group.model.js";
 import Expense from "../models/Expense.model.js";
+import ExpenseRevision from "../models/ExpenseRevision.model.js";
 import Settlement from "../models/Settlement.model.js";
 import Notification from "../models/Notification.model.js";
 import * as groupService from "../modules/group/group.service.js";
@@ -59,7 +60,10 @@ const run = async () => {
     group = await Group.create({
       name: "Room Test Group",
       createdBy: user1._id,
-      members: [user1._id, user2._id],
+      members: [
+        { user: user1._id, status: "active" },
+        { user: user2._id, status: "active" },
+      ],
     });
     console.log(`Created group: ${group.name} (${group._id})`);
 
@@ -154,7 +158,7 @@ const run = async () => {
     console.log("Client socket 3 connected.");
 
     console.log("Adding member User 3 to group...");
-    await groupService.addMember(user1._id, group._id, user3._id);
+    await groupService.addMember(user1._id, group._id, user3.username);
 
     await new Promise((resolve) => setTimeout(resolve, 500));
 
@@ -192,10 +196,31 @@ const run = async () => {
       process.exit(1);
     }
 
+    clientSocket3.disconnect();
+    await new Promise((resolve) => clientSocket3.once("disconnect", resolve));
+    clientSocket3.connect();
+    await new Promise((resolve) => clientSocket3.once("connect", resolve));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    const roomAfterFormerReconnect = ioServer.sockets.adapter.rooms.get(roomName);
+    if (roomAfterFormerReconnect && roomAfterFormerReconnect.size === 2) {
+      console.log("✅ Former member reconnect did not rejoin the group room.");
+    } else {
+      console.error(
+        "❌ Former member rejoined the group room. Room size:",
+        roomAfterFormerReconnect ? roomAfterFormerReconnect.size : "undefined",
+      );
+      process.exit(1);
+    }
+
     // 9. Test Voluntary Leave Group (leaveGroup)
     // First, clear any expenses to ensure balance is exactly 0
-    await Expense.deleteMany({ group: group._id });
-    console.log("Deleted group expenses to allow voluntary exit.");
+    await expenseService.removeExpense({
+      userId: user1._id,
+      expenseId: expense._id,
+      deleteReason: "Socket test cleanup",
+    });
+    console.log("Tombstoned group expense to allow voluntary exit.");
 
     console.log("User 2 leaving group...");
     await groupService.leaveGroup(user2._id, group._id);
@@ -227,6 +252,8 @@ const run = async () => {
     console.log("Server closed.");
 
     // DB cleanup
+    await ExpenseRevision.deleteMany({ expenseId: expense._id });
+    await Expense.deleteOne({ _id: expense._id });
     await Group.deleteOne({ _id: group._id });
     await User.deleteMany({ _id: { $in: [user1._id, user2._id, user3._id] } });
     await Notification.deleteMany({ sender: { $in: [user1._id, user2._id, user3._id] } });

@@ -40,7 +40,10 @@ const run = async () => {
     const group = await Group.create({
       name: "Test Group Settle Up",
       createdBy: creditor._id,
-      members: [creditor._id, debtor._id],
+      members: [
+        { user: creditor._id, status: "active" },
+        { user: debtor._id, status: "active" },
+      ],
     });
 
     console.log(`Created group: ${group.name} (${group._id})`);

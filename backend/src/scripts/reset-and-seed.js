@@ -16,7 +16,13 @@ import {
   respondToExpenseSplit,
   updateExpense,
 } from "../modules/expenses/expense.service.js";
-import { createGroupExpense } from "../modules/group/group.service.js";
+import {
+  addMember,
+  createGroup,
+  createGroupExpense,
+  leaveGroup,
+  removeMember,
+} from "../modules/group/group.service.js";
 import { paiseToRupees } from "../modules/expenses/expenseMoney.js";
 import { checkDatabaseSafety } from "../config/dbGuard.js";
 
@@ -127,7 +133,7 @@ const createAndAcceptPersonalExpense = async ({
 
 const seed = async () => {
   const password = await bcrypt.hash(DEMO_PASSWORD, 10);
-  const [alice, bob, cara, dev] = await User.create([
+  const [alice, bob, cara, dev, leftDemo] = await User.create([
     {
       name: "Alice Demo",
       username: "alice_demo",
@@ -156,6 +162,13 @@ const seed = async () => {
       password,
       isVerified: true,
     },
+    {
+      name: "Former Demo",
+      username: "former_demo",
+      email: "former.demo@example.test",
+      password,
+      isVerified: true,
+    },
   ]);
   const members = [alice, bob, cara];
 
@@ -169,12 +182,14 @@ const seed = async () => {
     friendshipPairs.map(([user1, user2]) => ({ user1, user2 })),
   );
 
-  const group = await Group.create({
+  const group = await createGroup(alice._id, {
     name: "SplitLog Demo",
     description: "Local demo data only",
-    createdBy: alice._id,
-    members: members.map((member) => member._id),
   });
+  for (const member of [bob, cara, dev, leftDemo]) {
+    await addMember(alice._id, group._id, member.username);
+  }
+  await leaveGroup(leftDemo._id, group._id);
 
   await createAndAcceptGroupExpense({
     paidBy: alice,
@@ -233,6 +248,21 @@ const seed = async () => {
     group,
     description: "Lunch",
   });
+
+  await createAndAcceptGroupExpense({
+    paidBy: alice,
+    totalPaise: 6000,
+    participants: [alice, dev],
+    group,
+    description: "Former member outstanding balance",
+    strategy: "equal",
+  });
+  await removeMember(
+    alice._id,
+    group._id,
+    dev._id,
+    "Seeded former member with outstanding balance",
+  );
 
   const editedExpense = await createPersonalExpense({
     paidBy: alice._id,

@@ -114,6 +114,17 @@ const makeSession = () => ({
   endSession: vi.fn(),
 });
 
+const makeQuery = (result) => {
+  const query = {
+    populate: vi.fn(),
+    select: vi.fn(),
+    session: vi.fn().mockResolvedValue(result),
+  };
+  query.populate.mockReturnValue(query);
+  query.select.mockReturnValue(query);
+  return query;
+};
+
 const postAndCaptureError = async (serviceCall) => {
   const app = express();
 
@@ -163,34 +174,38 @@ describe("client service errors reach HTTP responses", () => {
     const creatorId = "64a000000000000000000003";
     const group = {
       createdBy: creatorId,
-      members: [memberId, creatorId],
+      members: [
+        { user: memberId, status: "active" },
+        { user: creatorId, status: "active" },
+      ],
       balanceVersion: 0,
     };
     const populatedGroup = {
-      ...group,
       members: [
-        { _id: memberId, name: "Member", email: "member@example.test" },
-        { _id: creatorId, name: "Creator", email: "creator@example.test" },
+        {
+          user: { _id: memberId, name: "Member", email: "member@example.test" },
+          status: "active",
+        },
+        {
+          user: { _id: creatorId, name: "Creator", email: "creator@example.test" },
+          status: "active",
+        },
       ],
+      balanceVersion: 0,
     };
 
     mocks.groupFindOne
-      .mockReturnValueOnce(group)
-      .mockReturnValueOnce({
-        populate: vi.fn().mockResolvedValue(populatedGroup),
-      });
-    mocks.groupFindById.mockReturnValue({
-      select: vi.fn().mockResolvedValue({ balanceVersion: 0 }),
-    });
-    mocks.getCache.mockResolvedValue(null);
-    mocks.expenseFind.mockResolvedValue([
+      .mockReturnValueOnce(makeQuery(group))
+      .mockReturnValueOnce(makeQuery(populatedGroup));
+    mocks.expenseFind.mockReturnValue(makeQuery([
       {
         _id: "64a000000000000000000004",
         paidBy: creatorId,
         splits: [{ user: memberId, amountPaise: 10000, status: "accepted" }],
       },
-    ]);
-    mocks.settlementFind.mockResolvedValue([]);
+    ]));
+    mocks.settlementFind.mockReturnValue(makeQuery([]));
+    mocks.getCache.mockResolvedValue(null);
 
     const response = await postAndCaptureError(() =>
       leaveGroup(memberId, groupId),
@@ -205,10 +220,10 @@ describe("client service errors reach HTTP responses", () => {
   it("rejects removing a group member when the caller is not the creator", async () => {
     const groupId = "64a000000000000000000001";
     const creatorId = "64a000000000000000000003";
-    mocks.groupFindOne.mockResolvedValue({
+    mocks.groupFindOne.mockReturnValue(makeQuery({
       createdBy: creatorId,
-      members: [creatorId],
-    });
+      members: [{ user: creatorId, status: "active" }],
+    }));
 
     const response = await postAndCaptureError(() =>
       removeMember("64a000000000000000000005", groupId, "64a000000000000000000002"),
@@ -216,7 +231,7 @@ describe("client service errors reach HTTP responses", () => {
 
     expect(response.status).toBe(403);
     expect(response.body.message).toBe(
-      "Access denied. Only the group creator can remove members",
+      "Access denied. Only an active group creator can remove members",
     );
   });
 
@@ -267,8 +282,8 @@ describe("client service errors reach HTTP responses", () => {
     mocks.groupFindOne.mockReturnValue({
       session: vi.fn().mockResolvedValue({
         members: [
-          "64a000000000000000000002",
-          "64a000000000000000000003",
+          { user: "64a000000000000000000002", status: "active" },
+          { user: "64a000000000000000000003", status: "active" },
         ],
       }),
     });
