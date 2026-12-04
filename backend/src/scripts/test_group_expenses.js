@@ -6,6 +6,7 @@ import Group from "../models/Group.model.js";
 import User from "../models/User.model.js";
 import Expense from "../models/Expense.model.js";
 import { formatRupees } from "../utils/money.js";
+import { activeMemberIds } from "../utils/groupMembers.js";
 
 dotenv.config();
 
@@ -16,14 +17,15 @@ const runTests = async () => {
     console.log("[TestGroupExpenses] Connected to MongoDB.");
 
     // 1. Find a group with at least 2 members
-    const group = await Group.findOne({ isActive: true }).populate("members");
-    if (!group || group.members.length < 2) {
+    const group = await Group.findOne({ isActive: true });
+    const memberIds = activeMemberIds(group);
+    if (!group || memberIds.length < 2) {
       console.error("[TestGroupExpenses] Error: Need an active group with at least 2 members to run tests.");
       process.exit(1);
     }
 
-    const payer = group.members[0];
-    const debtor = group.members[1];
+    const payer = await User.findById(memberIds[0]);
+    const debtor = await User.findById(memberIds[1]);
     console.log(`[TestGroupExpenses] Using Group: "${group.name}" (${group._id})`);
     console.log(`[TestGroupExpenses] Payer: "${payer.name}" (${payer._id})`);
     console.log(`[TestGroupExpenses] Debtor: "${debtor.name}" (${debtor._id})`);

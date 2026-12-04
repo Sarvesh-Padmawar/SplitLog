@@ -45,9 +45,9 @@ const group = {
   _id: "dddddddddddddddddddddddd",
   balanceVersion: 1,
   members: [
-    { _id: ids.alice, name: "Alice", email: "alice@example.test" },
-    { _id: ids.bob, name: "Bob", email: "bob@example.test" },
-    { _id: ids.cara, name: "Cara", email: "cara@example.test" },
+    { user: { _id: ids.alice, name: "Alice", email: "alice@example.test" }, status: "active" },
+    { user: { _id: ids.bob, name: "Bob", email: "bob@example.test" }, status: "active" },
+    { user: { _id: ids.cara, name: "Cara", email: "cara@example.test" }, status: "active" },
   ],
 };
 

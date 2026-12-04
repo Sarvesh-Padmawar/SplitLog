@@ -86,7 +86,7 @@ const runTests = async () => {
     tempGroup = await Group.create({
       name: "Notification Test Group",
       createdBy: userA._id,
-      members: [userA._id]
+      members: [{ user: userA._id, status: "active" }]
     });
     await groupService.addMember(userA._id, tempGroup._id, userB._id);
     const notifAdded = await Notification.findOne({
@@ -125,7 +125,10 @@ const runTests = async () => {
     notificationsToCleanup.push(notifRemoved._id);
 
     // Re-add userB to group to create a group expense
-    await Group.updateOne({ _id: tempGroup._id }, { $push: { members: userB._id } });
+    await Group.updateOne(
+      { _id: tempGroup._id },
+      { $push: { members: { user: userB._id, status: "active" } } },
+    );
 
     // 6. Expense Updated & Deleted
     console.log("\n--- TEST 6: Update & Delete Expense (expense_updated & expense_deleted notifications) ---");

@@ -1,10 +1,13 @@
 import mongoose from "mongoose";
 import dotenv from "dotenv";
 import Group from "../models/Group.model.js";
+import { isActiveMember } from "../utils/groupMembers.js";
 import User from "../models/User.model.js";
 import Expense from "../models/Expense.model.js";
+import ExpenseRevision from "../models/ExpenseRevision.model.js";
 import Notification from "../models/Notification.model.js";
 import * as groupService from "../modules/group/group.service.js";
+import { removeExpense } from "../modules/expenses/expense.service.js";
 
 dotenv.config();
 
@@ -39,7 +42,10 @@ const run = async () => {
     const group = await Group.create({
       name: "Test Leave Group",
       createdBy: creator._id,
-      members: [creator._id, member1._id, member2._id],
+      members: [creator._id, member1._id, member2._id].map((user) => ({
+        user,
+        status: "active",
+      })),
     });
 
     console.log(`Created group: ${group.name} (${group._id})`);
@@ -87,8 +93,12 @@ const run = async () => {
     }
 
     // 3. Member 1 gets settled up (net balance 0)
-    // Delete the expense so that the balance goes back to 0
-    await Expense.deleteOne({ _id: expense._id });
+    // Tombstone the expense so its revision history remains consistent.
+    await removeExpense({
+      userId: creator._id,
+      expenseId: expense._id,
+      deleteReason: "Test cleanup",
+    });
 
     // Try leaving now
     const leaveResult = await groupService.leaveGroup(member1._id, group._id);
@@ -97,7 +107,7 @@ const run = async () => {
 
       // Check Group document
       const updatedGroup = await Group.findById(group._id);
-      const isStillMember = updatedGroup.members.some(m => m.toString() === member1._id.toString());
+      const isStillMember = isActiveMember(updatedGroup, member1._id);
       if (!isStillMember) {
         console.log("✅ Test Passed: Member was removed from the database members array.");
       } else {
@@ -123,6 +133,8 @@ const run = async () => {
     }
 
     // Cleanup
+    await ExpenseRevision.deleteMany({ expenseId: expense._id });
+    await Expense.deleteOne({ _id: expense._id });
     await Group.deleteOne({ _id: group._id });
     await User.deleteMany({ _id: { $in: [creator._id, member1._id, member2._id] } });
     await Notification.deleteMany({ sender: member1._id });
