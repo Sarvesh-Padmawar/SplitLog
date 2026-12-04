@@ -78,6 +78,10 @@ Vite proxies `/api/*` to `http://localhost:5000`. Set `VITE_SOCKET_URL` to the b
 | `REDIS_URL` | No | Enables Redis caching when configured. |
 | `LEDGER_DEBUG` | No | Enables extra ledger diagnostics when set to `true`. |
 
+### Environment safety
+
+Before connecting, the backend refuses MongoDB URIs without an explicit database name because MongoDB would silently select the `test` database. It also refuses non-production environments when the database name contains `deploy`, `prod`, or `live` (case-insensitive). Set `ALLOW_DEFAULT_DB=true` or `ALLOW_PROD_DB_IN_DEV=true` to explicitly override the corresponding check. Production connections to database names containing `dev`, `test`, or `local` are allowed with a loud warning. These checks reduce accidental connections to the wrong database; they do not replace using separate credentials and databases per environment.
+
 ### Frontend
 
 | Variable | Required | Purpose |
