@@ -30,6 +30,10 @@ import {
   expenseSnapshotsEqual,
   incrementExpenseRevision,
 } from "../../utils/expenseRevisions.js";
+import {
+  allMemberIds,
+  isActiveMember,
+} from "../../utils/groupMembers.js";
 
 const createExpenseRevision = async (revision, session) => {
   const { default: ExpenseRevision } = await import(
@@ -321,6 +325,20 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
       }
 
       const beforeSnapshot = createExpenseSnapshot(beforeExpense);
+      if (beforeExpense.group) {
+        const { default: Group } = await import("../../models/Group.model.js");
+        const group = await Group.findOne({
+          _id: beforeExpense.group,
+          isActive: true,
+        }).session(session);
+        if (!group || !isActiveMember(group, userId)) {
+          throw new ApiError(
+            403,
+            "Only active group members can respond to expense splits",
+          );
+        }
+      }
+
       expense = await Expense.findOneAndUpdate(
         activeExpenseFilter({
           _id: expenseId,
@@ -573,14 +591,10 @@ export const updateExpense = async ({
           throw new ApiError(404, "Group not found or has been deleted");
         }
 
-        const editorInGroup = group.members.some(
-          (m) => m.toString() === userId.toString()
-        );
-
-        if (!editorInGroup) {
+        if (!isActiveMember(group, userId)) {
           throw new ApiError(
             403,
-            "Access denied. You are not a member of this group"
+            "Access denied. Only active group members can edit group expenses"
           );
         }
 
@@ -594,13 +608,10 @@ export const updateExpense = async ({
             throw new ApiError(400, `Duplicate user in splits: ${userId}`);
           }
           seenSplitUsers.add(userId);
-          const splitUserInGroup = group.members.some(
-            (memberId) => memberId.toString() === userId,
-          );
-          if (!splitUserInGroup) {
+          if (!isActiveMember(group, userId)) {
             throw new ApiError(
               400,
-              `Split user ${userId} is not a member of this group`,
+              `Split user ${userId} is not an active member of this group`,
             );
           }
           return {
@@ -882,14 +893,10 @@ export const removeExpense = async ({ userId, expenseId, deleteReason }) => {
           throw new ApiError(404, "Group not found or has been deleted");
         }
 
-        const isMember = group.members.some(
-          (m) => m.toString() === userId.toString()
-        );
-
-        if (!isMember) {
+        if (!isActiveMember(group, userId)) {
           throw new ApiError(
             403,
-            "Access denied. You are not a member of this group"
+            "Access denied. Only active group members can delete group expenses"
           );
         }
       }
@@ -1042,10 +1049,17 @@ export const fetchExpenseDetails = async ({ userId, expenseId }) => {
   const me = userId.toString();
   const payerId = expense.paidBy._id.toString();
 
-  // Only payer or split participants can view
+  let isGroupMember = false;
+  if (expense.group) {
+    const { default: Group } = await import("../../models/Group.model.js");
+    const group = await Group.findById(expense.group._id).select("members");
+    isGroupMember = allMemberIds(group).includes(me);
+  }
+
   const involved =
     payerId === me ||
-    expense.splits.some((s) => s.user._id.toString() === me);
+    expense.splits.some((s) => s.user._id.toString() === me) ||
+    isGroupMember;
 
   if (!involved) {
     throw new ApiError(403, "Access denied");
@@ -1148,9 +1162,7 @@ export const fetchExpenseRevisions = async ({ userId, expenseId }) => {
   if (expense.group) {
     const { default: Group } = await import("../../models/Group.model.js");
     const group = await Group.findById(expense.group).select("members");
-    isGroupMember = Boolean(
-      group?.members.some((member) => member.toString() === requesterId),
-    );
+    isGroupMember = allMemberIds(group).includes(requesterId);
   }
 
   if (!isPayer && !isSplitParticipant && !isGroupMember) {

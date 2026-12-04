@@ -95,6 +95,18 @@ export const validateAddMember = (data) => {
   return { error: null, value };
 };
 
+export const validateRemoveMember = (data) => {
+  const schema = Joi.object({
+    reason: Joi.string().trim().max(200).allow(""),
+  });
+
+  const { error, value } = schema.validate(data);
+  if (error) {
+    return { error: error.details[0].message };
+  }
+  return { error: null, value };
+};
+
 /**
  * Validates inputs for creating a new group expense.
  */

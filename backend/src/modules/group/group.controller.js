@@ -5,6 +5,7 @@ import {
   validateCreateGroup,
   validateUpdateGroup,
   validateAddMember,
+  validateRemoveMember,
   validateCreateGroupExpense,
   validateGroupId,
   validateGroupSettleUp,
@@ -114,7 +115,17 @@ export const addMember = asyncHandler(async (req, res) => {
 export const removeMember = asyncHandler(async (req, res) => {
   const { groupId, userId } = req.params;
 
-  const updatedGroup = await groupService.removeMember(req.user, groupId, userId);
+  const validation = validateRemoveMember(req.body || {});
+  if (validation.error) {
+    throw new ApiError(400, validation.error);
+  }
+
+  const updatedGroup = await groupService.removeMember(
+    req.user,
+    groupId,
+    userId,
+    validation.value.reason,
+  );
 
   res.status(200).json({
     success: true,
