@@ -8,35 +8,18 @@ import {
   allocateSettlementsFIFO,
   signedPaiseToRupees,
   signedRupeesToPaise,
+  groupLedgerRecordsByCounterparty,
+  getId,
 } from "../../utils/balanceUtils.js";
 import { add } from "../../utils/money.js";
 import { paiseToRupees } from "../expenses/expenseMoney.js";
 import User from "../../models/User.model.js";
-import { getCache, setCache } from "../../utils/cache.js";
 import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
 /**
  * Compiles aggregated dashboard summary values.
  */
 export const fetchDashboardSummary = async ({ userId }) => {
   const me = userId.toString();
-
-    // Read the durable cache version from MongoDB.
-  const user = await User.findById(me)
-    .select("dashboardSummaryVersion")
-    .lean();
-
-  const version = user?.dashboardSummaryVersion ?? 0;
-  const cacheKey = `dashboard:summary:${me}:v${version}`;
-
-  // Return cached summary when available.
-  const cachedSummary = await getCache(cacheKey);
-
-  if (cachedSummary !== null) {
-    console.log("[Dashboard Cache] HIT:", cacheKey);
-    return cachedSummary;
-  }
-
-  console.log("[Dashboard Cache] MISS:", cacheKey);
 
   // Fetch accepted settlements involving user
   const settlements = await Settlement.find({
@@ -53,7 +36,9 @@ export const fetchDashboardSummary = async ({ userId }) => {
       { paidBy: me },
       { splits: { $elemMatch: { user: me } } },
     ],
-  })).populate("paidBy", "_id");
+  }))
+    .select("_id paidBy splits totalPaise date createdAt")
+    .lean();
 
   const summary = calculateDashboardSummary(
     me,
@@ -62,66 +47,61 @@ export const fetchDashboardSummary = async ({ userId }) => {
     monthStart
   );
 
-  await setCache(cacheKey, summary, 300);
-
   return summary;
 };
 
 /**
- * Retrieves the user's recent transactions, fully optimized to prevent N+1 query loops.
- * Employs batch pre-fetching and local in-memory filters.
+ * Retrieves recent transactions after building shared ledger indexes once.
  */
 export const fetchRecentTransactions = async ({ userId }) => {
   const me = userId.toString();
 
-  // 1 Batch-fetch all relevant expenses upfront
   const expenses = await Expense.find(activeExpenseFilter({
     $or: [
       { paidBy: me },
       { splits: { $elemMatch: { user: me } } },
     ],
   }))
+    .select("_id paidBy splits date createdAt description category totalPaise")
     .populate("paidBy", "name _id")
-    .populate("splits.user", "name _id");
+    .lean();
 
-  //  Batch-fetch all accepted settlements upfront in a single indexed query
   const allSettlements = await Settlement.find({
     status: "accepted",
     $or: [{ from: me }, { to: me }],
-  }).populate({
-    path: "expenses",
-    match: activeExpenseFilter(),
-    select: "_id",
   });
 
-
-
-  //  Sandboxed in-memory FIFO allocation cache to prevent N+1 DB loops
-  const fifoCache = {};
+  const ledgerByCounterparty = groupLedgerRecordsByCounterparty(
+    me,
+    expenses,
+    allSettlements,
+  );
+  const fifoCache = new Map();
   const getFifoAllocation = (friendId) => {
-    if (fifoCache[friendId]) return fifoCache[friendId];
-
-    // Local array filter (zero network database calls inside loop)
-    const friendExpenses = expenses.filter((e) => {
-      const payerId = e.paidBy?._id ? e.paidBy._id.toString() : e.paidBy?.toString();
-      const hasMe = e.splits.some((s) => (s.user?._id ? s.user._id.toString() : s.user?.toString()) === me);
-      const hasFriend = e.splits.some((s) => (s.user?._id ? s.user._id.toString() : s.user?.toString()) === friendId);
-      return (payerId === me && hasFriend) || (payerId === friendId && hasMe);
-    });
-
-    const friendSettlements = allSettlements.filter((s) => {
-      const fromId = s.from?._id ? s.from._id.toString() : s.from?.toString();
-      const toId = s.to?._id ? s.to._id.toString() : s.to?.toString();
-      return (fromId === me && toId === friendId) || (fromId === friendId && toId === me);
-    });
-
-    const allocationMap = allocateSettlementsFIFO(me, friendId, friendExpenses, friendSettlements);
-    fifoCache[friendId] = allocationMap;
-    return allocationMap;
+    if (!fifoCache.has(friendId)) {
+      const records = ledgerByCounterparty.get(friendId);
+      fifoCache.set(
+        friendId,
+        allocateSettlementsFIFO(
+          me,
+          friendId,
+          records?.expenses || [],
+          records?.settlements || [],
+        ),
+      );
+    }
+    return fifoCache.get(friendId);
   };
 
-  // Map transaction data in memory
-  const transactions = expenses.map((expense) => {
+  const latestExpenses = expenses
+    .slice()
+    .sort((left, right) =>
+      new Date(right.date || right.createdAt)
+        - new Date(left.date || left.createdAt),
+    )
+    .slice(0, 10);
+
+  const transactions = latestExpenses.map((expense) => {
     const paidByMe = expense.paidBy?._id?.toString() === me;
     const eid = expense._id.toString();
 
@@ -271,22 +251,54 @@ export const fetchRecentTransactions = async ({ userId }) => {
 export const fetchFriendBalances = async ({ userId }) => {
   const me = userId.toString();
 
-  const friendships = await Friendship.find({
+  const friendshipRecords = await Friendship.find({
     $or: [{ user1: me }, { user2: me }],
-  }).populate("user1 user2", "name username avatar");
+  })
+    .select("user1 user2")
+    .lean();
 
-  if (friendships.length === 0) return [];
+  if (friendshipRecords.length === 0) return [];
 
-  const expenses = await Expense.find(activeExpenseFilter({
-    $or: [
-      { paidBy: me },
-      { splits: { $elemMatch: { user: me } } },
-    ],
-  })).populate("paidBy splits.user", "name _id");
+  const friendIds = friendshipRecords.map((friendship) =>
+    getId(getId(friendship.user1) === me ? friendship.user2 : friendship.user1),
+  );
 
-  const settlements = await Settlement.find({
-    status: "accepted",
-    $or: [{ from: me }, { to: me }],
+  const [profiles, expenses, settlements] = await Promise.all([
+    User.find({ _id: { $in: friendIds } })
+      .select("_id name username avatar")
+      .lean(),
+    Expense.find(activeExpenseFilter({
+      $or: [
+        { paidBy: me },
+        { splits: { $elemMatch: { user: me } } },
+      ],
+    }))
+      .select("_id paidBy splits.user splits.amountPaise splits.status")
+      .lean(),
+    Settlement.find({
+      status: "accepted",
+      $or: [{ from: me }, { to: me }],
+    })
+      .select("from to status amountPaise expenses allocations.expense allocations.amountPaise")
+      .lean(),
+  ]);
+
+  const profileById = new Map(
+    profiles.map((profile) => [getId(profile), profile]),
+  );
+  const friendships = friendshipRecords.map((friendship) => {
+    const resolveMember = (memberId) => {
+      if (getId(memberId) === me) return { _id: getId(memberId) };
+      const profile = profileById.get(getId(memberId));
+      if (!profile) {
+        throw new Error(`Missing user profile for friendship member ${getId(memberId)}`);
+      }
+      return profile;
+    };
+    return {
+      user1: resolveMember(friendship.user1),
+      user2: resolveMember(friendship.user2),
+    };
   });
 
   const ledger = calculateNetBalances(me, friendships, expenses, settlements);

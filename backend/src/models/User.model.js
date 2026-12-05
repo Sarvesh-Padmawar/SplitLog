@@ -41,11 +41,6 @@ const userSchema = new mongoose.Schema(
       enum: ["local", "google"],
       default: "local",
     },
-    dashboardSummaryVersion: {
-      type: Number,
-      default: 0,
-      min: 0,
-    },
     // ── Email Verification ──────────────────────────────────────────────────
     // Flag set to true only after the user clicks the verification link.
     isVerified: {

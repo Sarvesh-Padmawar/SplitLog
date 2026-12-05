@@ -6,16 +6,42 @@ import Friendship from "../models/Friendship.model.js";
 import Group from "../models/Group.model.js";
 import Settlement from "../models/Settlement.model.js";
 import User from "../models/User.model.js";
+import { activeExpenseFilter } from "../utils/expenseRevisions.js";
+import { calculateNetBalances } from "../utils/balanceUtils.js";
 
 const REPLICASET_BINARY_VERSION = process.env.MONGOMS_VERSION || "7.0.14";
-const ACTIVE_PERSONAL_EXPENSES = 10_000;
-const TOMBSTONED_PERSONAL_EXPENSES = 100;
-const ACTIVE_GROUP_EXPENSES = 500;
-const TOMBSTONED_GROUP_EXPENSES = 10;
 const READ_RUNS = 30;
 const WARMUP_RUNS = 5;
-const WRITE_RUNS = 200;
-const CONCURRENT_PAIRS = 20;
+const PROFILE_RUNS = 10;
+const args = process.argv.slice(2);
+const focusArg = args.find((arg) => arg.startsWith("--focus="));
+const focusOperations = focusArg
+  ? new Set(focusArg.slice("--focus=".length).split(","))
+  : null;
+const repeatArg = args.find((arg) => arg.startsWith("--repeat="));
+const repeatCount = repeatArg ? Number(repeatArg.slice("--repeat=".length)) : 1;
+const profileFriendBalances = args.includes("--profile-friend-balances");
+if (!Number.isInteger(repeatCount) || repeatCount < 1) {
+  throw new Error("--repeat must be a positive integer.");
+}
+const DATASETS = [
+  {
+    name: "large",
+    friendCount: 3,
+    activePersonalExpenses: 10_000,
+    tombstonedPersonalExpenses: 100,
+    activeGroupExpenses: 500,
+    tombstonedGroupExpenses: 10,
+  },
+  {
+    name: "typical",
+    friendCount: 8,
+    activePersonalExpenses: 300,
+    tombstonedPersonalExpenses: 5,
+    activeGroupExpenses: 0,
+    tombstonedGroupExpenses: 0,
+  },
+];
 
 const makeUser = (label, suffix) => ({
   name: label,
@@ -38,14 +64,51 @@ const summarizeTimings = (values) => {
   };
 };
 
-const timeCalls = async (count, callback) => {
-  const timings = [];
-  for (let index = 0; index < count; index += 1) {
-    const start = performance.now();
-    await callback(index);
-    timings.push(performance.now() - start);
-  }
-  return summarizeTimings(timings);
+const collectPlanStages = (value, stages = new Set()) => {
+  if (!value || typeof value !== "object") return stages;
+  if (typeof value.stage === "string") stages.add(value.stage);
+  Object.values(value).forEach((child) => collectPlanStages(child, stages));
+  return stages;
+};
+
+const explainQuery = async (query) => {
+  const explanation = await query.explain("executionStats");
+  return {
+    winningPlanStages: [...collectPlanStages(
+      explanation.queryPlanner?.winningPlan,
+    )],
+    nReturned: explanation.executionStats?.nReturned,
+    totalDocsExamined: explanation.executionStats?.totalDocsExamined,
+    totalKeysExamined: explanation.executionStats?.totalKeysExamined,
+    executionTimeMillis: explanation.executionStats?.executionTimeMillis,
+  };
+};
+
+const explainReadQueries = async ({ owner, friend }) => {
+  const me = owner._id.toString();
+  const friendId = friend._id.toString();
+  const personalExpenseFilter = activeExpenseFilter({
+    $or: [
+      { paidBy: me },
+      { splits: { $elemMatch: { user: me } } },
+    ],
+  });
+  return {
+    personalExpenses: await explainQuery(Expense.find(personalExpenseFilter)),
+    acceptedSettlements: await explainQuery(Settlement.find({
+      status: "accepted",
+      $or: [{ from: me }, { to: me }],
+    })),
+    friendships: await explainQuery(Friendship.find({
+      $or: [{ user1: me }, { user2: me }],
+    })),
+    pairExpenses: await explainQuery(Expense.find(activeExpenseFilter({
+      $or: [
+        { paidBy: me, "splits.user": friendId },
+        { paidBy: friendId, "splits.user": me },
+      ],
+    }))),
+  };
 };
 
 const activeExpenseDocument = ({
@@ -81,13 +144,13 @@ const makeAcceptedSplit = (user, amountPaise) => ({
   status: "accepted",
 });
 
-const seedBenchmarkData = async () => {
+const seedBenchmarkData = async (dataset) => {
   const suffix = Date.now().toString(36);
   const users = await User.insertMany([
     makeUser("BenchmarkOwner", suffix),
-    makeUser("BenchmarkFriendA", `${suffix}a`),
-    makeUser("BenchmarkFriendB", `${suffix}b`),
-    makeUser("BenchmarkFriendC", `${suffix}c`),
+    ...Array.from({ length: dataset.friendCount }, (_, index) =>
+      makeUser(`BenchmarkFriend${index}`, `${suffix}${index}`),
+    ),
   ]);
   const [owner, ...friends] = users;
 
@@ -101,7 +164,7 @@ const seedBenchmarkData = async () => {
   const now = Date.now();
   const personalExpenses = [];
   const ownerPaidExpenses = [];
-  for (let index = 0; index < ACTIVE_PERSONAL_EXPENSES; index += 1) {
+  for (let index = 0; index < dataset.activePersonalExpenses; index += 1) {
     const isOwnerPayer = index % 3 === 0;
     const friend = friends[Math.floor(index / 3) % friends.length];
     const payer = isOwnerPayer ? owner : friend;
@@ -126,7 +189,7 @@ const seedBenchmarkData = async () => {
   }
 
   const tombstoneDate = new Date(now);
-  for (let index = 0; index < TOMBSTONED_PERSONAL_EXPENSES; index += 1) {
+  for (let index = 0; index < dataset.tombstonedPersonalExpenses; index += 1) {
     const friend = friends[index % friends.length];
     const payer = index % 2 === 0 ? owner : friend;
     const totalPaise = 1801 + index;
@@ -147,22 +210,24 @@ const seedBenchmarkData = async () => {
   }
   await Expense.collection.insertMany(personalExpenses, { ordered: true });
 
-  const group = await Group.create({
-    name: "Cache benchmark group",
-    description: "Seeded for standalone cache performance measurements",
-    createdBy: owner._id,
-    members: [owner, friends[0], friends[1]].map((user) => ({
-      user: user._id,
-      status: "active",
-      joinedAt: new Date(now),
-      firstJoinedAt: new Date(now),
-    })),
-    isActive: true,
-    balanceVersion: 0,
-  });
-  const groupMembers = [owner, friends[0], friends[1]];
+  const group = dataset.activeGroupExpenses > 0
+    ? await Group.create({
+        name: "Dashboard benchmark group",
+        description: "Seeded for standalone dashboard performance measurements",
+        createdBy: owner._id,
+        members: [owner, friends[0], friends[1]].map((user) => ({
+          user: user._id,
+          status: "active",
+          joinedAt: new Date(now),
+          firstJoinedAt: new Date(now),
+        })),
+        isActive: true,
+        balanceVersion: 0,
+      })
+    : null;
+  const groupMembers = group ? [owner, friends[0], friends[1]] : [];
   const groupExpenses = [];
-  for (let index = 0; index < ACTIVE_GROUP_EXPENSES; index += 1) {
+  for (let index = 0; index < dataset.activeGroupExpenses; index += 1) {
     const payerIndex = index % groupMembers.length;
     const payer = groupMembers[payerIndex];
     const totalPaise = 1501 + (index % 2000);
@@ -187,7 +252,7 @@ const seedBenchmarkData = async () => {
     );
   }
 
-  for (let index = 0; index < TOMBSTONED_GROUP_EXPENSES; index += 1) {
+  for (let index = 0; index < dataset.tombstonedGroupExpenses; index += 1) {
     const payer = groupMembers[index % groupMembers.length];
     const totalPaise = 2101 + index;
     const baseShare = Math.floor(totalPaise / groupMembers.length);
@@ -208,7 +273,9 @@ const seedBenchmarkData = async () => {
       }),
     );
   }
-  await Expense.collection.insertMany(groupExpenses, { ordered: true });
+  if (groupExpenses.length > 0) {
+    await Expense.collection.insertMany(groupExpenses, { ordered: true });
+  }
 
   const friendSettlements = ownerPaidExpenses.slice(0, 100).map(({ expense, friend }, index) => ({
     from: friend._id,
@@ -247,48 +314,65 @@ const seedBenchmarkData = async () => {
     seedShape: {
       users: users.length,
       friendRelationships: friends.length,
-      activePersonalExpenses: ACTIVE_PERSONAL_EXPENSES,
-      tombstonedPersonalExpenses: TOMBSTONED_PERSONAL_EXPENSES,
-      activeGroupExpenses: ACTIVE_GROUP_EXPENSES,
-      tombstonedGroupExpenses: TOMBSTONED_GROUP_EXPENSES,
+      ...dataset,
       acceptedFriendSettlements: friendSettlements.length,
       acceptedGroupSettlements: groupSettlements.length,
       allAmountsAreIntegerPaise: true,
       personalExpensesIncludeOwner: true,
-      groupExpensesIncludeAllActiveMembers: true,
+      groupExpensesIncludeAllActiveMembers:
+        dataset.activeGroupExpenses === 0 || group !== null,
     },
   };
 };
 
-const measureReads = async ({ owner, group }) => {
-  delete process.env.REDIS_URL;
-  const { default: redisClient } = await import("../config/redis.js");
-  if (redisClient.isReady) {
-    throw new Error("Cache benchmark requires Redis to remain disconnected.");
-  }
+const runController = (handler, req) => new Promise((resolve, reject) => {
+  const res = {
+    statusCode: 200,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      resolve(body);
+      return this;
+    },
+  };
+  handler(req, res, reject);
+});
 
+const measureReads = async ({ owner, friends, group }) => {
   const dashboard = await import("../modules/dashboard/dashboard.service.js");
-  const groupService = await import("../modules/group/group.service.js");
+  const { getLedger, getLedgerWithFriend } = await import("../controllers/ledger.controller.js");
   const operations = {
     fetchDashboardSummary: () => dashboard.fetchDashboardSummary({ userId: owner._id }),
     fetchFriendBalances: () => dashboard.fetchFriendBalances({ userId: owner._id }),
     fetchRecentTransactions: () => dashboard.fetchRecentTransactions({ userId: owner._id }),
-    calculateGroupBalances: () => groupService.calculateGroupBalances(owner._id, group._id),
+    getLedger: () => runController(getLedger, { user: owner._id }),
+    getLedgerWithFriend: () => runController(getLedgerWithFriend, {
+      user: owner._id,
+      params: { friendId: friends[0]._id.toString() },
+    }),
   };
+  if (group) {
+    const groupService = await import("../modules/group/group.service.js");
+    operations.calculateGroupBalances = () =>
+      groupService.calculateGroupBalances(owner._id, group._id);
+  }
 
-  const originalLog = console.log;
-  console.log = (...args) => {
-    if (typeof args[0] === "string" && args[0].startsWith("[Dashboard Cache]")) return;
-    originalLog(...args);
-  };
-  try {
-    const results = {};
-    for (const [name, operation] of Object.entries(operations)) {
+  const selectedOperations = Object.entries(operations).filter(
+    ([name]) => !focusOperations || focusOperations.has(name),
+  );
+  if (focusOperations && selectedOperations.length !== focusOperations.size) {
+    const available = Object.keys(operations).join(", ");
+    throw new Error(`Unknown focus operation. Available: ${available}`);
+  }
+
+  const results = {};
+  for (const [name, operation] of selectedOperations) {
+    results[name] = [];
+    for (let repeat = 0; repeat < repeatCount; repeat += 1) {
       for (let index = 0; index < WARMUP_RUNS; index += 1) {
         await operation();
-      }
-      if (redisClient.isReady) {
-        throw new Error("Redis connected during cache-disabled warm-up.");
       }
       const timings = [];
       for (let index = 0; index < READ_RUNS; index += 1) {
@@ -296,149 +380,89 @@ const measureReads = async ({ owner, group }) => {
         await operation();
         timings.push(performance.now() - start);
       }
-      results[name] = summarizeTimings(timings);
+      results[name].push(summarizeTimings(timings));
     }
-    return results;
-  } finally {
-    console.log = originalLog;
   }
+  return results;
 };
 
-const measureWrites = async ({ owner, friends, group }) => {
-  const { createExpense } = await import("../modules/expenses/expense.service.js");
-  const { createGroupExpense } = await import("../modules/group/group.service.js");
-  const originalInfo = console.info;
-  console.info = (...args) => {
-    if (typeof args[0] === "string" && args[0].startsWith("[Group Balance Cache]")) return;
-    originalInfo(...args);
+const profileFriendBalanceStages = async ({ owner }) => {
+  const me = owner._id.toString();
+  const expenseFilter = activeExpenseFilter({
+    $or: [
+      { paidBy: owner._id },
+      { splits: { $elemMatch: { user: owner._id } } },
+    ],
+  });
+  const settlementFilter = {
+    status: "accepted",
+    $or: [{ from: owner._id }, { to: owner._id }],
+  };
+  const friendshipFilter = {
+    $or: [{ user1: owner._id }, { user2: owner._id }],
   };
 
-  const writeMode = async (withVersionWrites) => {
-    const originalUserUpdateMany = User.updateMany;
-    const originalGroupUpdateOne = Group.updateOne;
-    if (!withVersionWrites) {
-      User.updateMany = async () => ({ acknowledged: true, matchedCount: 1, modifiedCount: 0 });
-      Group.updateOne = async () => ({ acknowledged: true, matchedCount: 1, modifiedCount: 0 });
-    }
-
-    try {
-      const personal = await timeCalls(WRITE_RUNS, (index) =>
-        createExpense({
-          paidBy: owner._id,
-          totalAmount: "12.34",
-          splits: [
-            { user: owner._id, amount: "6.17" },
-            { user: friends[0]._id, amount: "6.17" },
-          ],
-          description: `Cache benchmark personal write ${withVersionWrites ? "with" : "without"} versions ${index}`,
-          clientRequestId: `benchmark-personal-${withVersionWrites ? "with" : "without"}-${index}`,
-        }),
-      );
-      const groupWrites = await timeCalls(WRITE_RUNS, (index) =>
-        createGroupExpense(owner._id, group._id, {
-          totalAmount: "15.01",
-          description: `Cache benchmark group write ${withVersionWrites ? "with" : "without"} versions ${index}`,
-          category: "other",
-          splits: [
-            { user: owner._id, amount: "5.01" },
-            { user: friends[0]._id, amount: "5.00" },
-            { user: friends[1]._id, amount: "5.00" },
-          ],
-          clientRequestId: `benchmark-group-${withVersionWrites ? "with" : "without"}-${index}`,
-        }),
-      );
-      return { createExpense: personal, createGroupExpense: groupWrites };
-    } finally {
-      User.updateMany = originalUserUpdateMany;
-      Group.updateOne = originalGroupUpdateOne;
-    }
+  const phases = {
+    queryAndTransfer: [],
+    hydration: [],
+    calculation: [],
+    endpointTotal: [],
   };
+  for (let index = 0; index < PROFILE_RUNS; index += 1) {
+    const queryStart = performance.now();
+    const friendshipRecords = await Friendship.find(friendshipFilter)
+      .select("user1 user2")
+      .lean();
+    const friendIds = friendshipRecords.map((friendship) =>
+      (friendship.user1.toString() === me
+        ? friendship.user2
+        : friendship.user1).toString(),
+    );
+    const [profiles, expenses, settlements] = await Promise.all([
+      User.find({ _id: { $in: friendIds } })
+        .select("_id name username avatar")
+        .lean(),
+      Expense.find(expenseFilter)
+        .select("_id paidBy splits.user splits.amountPaise splits.status")
+        .lean(),
+      Settlement.find(settlementFilter)
+        .select("from to status amountPaise expenses allocations.expense allocations.amountPaise")
+        .lean(),
+    ]);
+    phases.queryAndTransfer.push(performance.now() - queryStart);
+    phases.hydration.push(0);
 
-  try {
-    const withVersionWrites = await writeMode(true);
-    const withoutVersionWrites = await writeMode(false);
-    return {
-      iterationsPerOperationAndMode: WRITE_RUNS,
-      withVersionWrites,
-      withoutVersionWrites,
-      withoutModeNote: "Version update writes were stubbed at the Mongoose model boundary; real service/transaction paths otherwise ran. Group version reads remained in the comparison.",
-    };
-  } finally {
-    console.info = originalInfo;
-  }
-};
-
-const measureConcurrentCreates = async ({ owner, friends }) => {
-  const { createExpense } = await import("../modules/expenses/expense.service.js");
-  const originalStartSession = mongoose.startSession;
-  let transactionCount = 0;
-  let callbackAttempts = 0;
-
-  mongoose.startSession = async function (...args) {
-    const session = await originalStartSession.apply(this, args);
-    const originalWithTransaction = session.withTransaction.bind(session);
-    session.withTransaction = (callback, options) => {
-      transactionCount += 1;
-      return originalWithTransaction(
-        async (...callbackArgs) => {
-          callbackAttempts += 1;
-          return callback(...callbackArgs);
-        },
-        options,
-      );
-    };
-    return session;
-  };
-
-  let succeeded = 0;
-  let failed = 0;
-  let transientFailures = 0;
-  try {
-    for (let pair = 0; pair < CONCURRENT_PAIRS; pair += 1) {
-      const results = await Promise.allSettled(
-        [0, 1].map((side) =>
-          createExpense({
-            paidBy: owner._id,
-            totalAmount: "10.00",
-            splits: [
-              { user: owner._id, amount: "5.00" },
-              { user: friends[0]._id, amount: "5.00" },
-            ],
-            description: `Cache benchmark concurrent pair ${pair}, operation ${side}`,
-            clientRequestId: `benchmark-concurrent-${pair}-${side}`,
-          }),
-        ),
-      );
-      for (const result of results) {
-        if (result.status === "fulfilled") {
-          succeeded += 1;
-        } else {
-          failed += 1;
-          const error = result.reason;
-          if (
-            error?.hasErrorLabel?.("TransientTransactionError")
-            || error?.errorLabels?.includes("TransientTransactionError")
-            || error?.code === 112
-            || error?.code === 251
-          ) {
-            transientFailures += 1;
-          }
-        }
-      }
-    }
-  } finally {
-    mongoose.startSession = originalStartSession;
+    const calculationStart = performance.now();
+    const profileById = new Map(
+      profiles.map((profile) => [profile._id.toString(), profile]),
+    );
+    const friendships = friendshipRecords.map((friendship) => {
+      const resolveMember = (memberId) =>
+        memberId.toString() === me
+          ? { _id: owner._id }
+          : profileById.get(memberId.toString());
+      return {
+        user1: resolveMember(friendship.user1),
+        user2: resolveMember(friendship.user2),
+      };
+    });
+    calculateNetBalances(me, friendships, expenses, settlements);
+    phases.calculation.push(performance.now() - calculationStart);
   }
 
-  return {
-    pairs: CONCURRENT_PAIRS,
-    successfulCalls: succeeded,
-    failedCalls: failed,
-    transactionCount,
-    transactionCallbackAttempts: callbackAttempts,
-    transactionCallbackRetries: Math.max(0, callbackAttempts - transactionCount),
-    terminalTransientTransactionFailures: transientFailures,
-  };
+  const dashboard = await import("../modules/dashboard/dashboard.service.js");
+  for (let index = 0; index < PROFILE_RUNS; index += 1) {
+    const start = performance.now();
+    await dashboard.fetchFriendBalances({ userId: owner._id });
+    phases.endpointTotal.push(performance.now() - start);
+  }
+
+  return Object.fromEntries(
+    Object.entries(phases).map(([name, timings]) => [
+      name,
+      summarizeTimings(timings),
+    ]),
+  );
 };
 
 const main = async () => {
@@ -447,11 +471,39 @@ const main = async () => {
   const mongoStartupMs = Number((performance.now() - startupStart).toFixed(2));
 
   try {
-    await clearDatabase();
-    const { owner, friends, group, seedShape } = await seedBenchmarkData();
-    const reads = await measureReads({ owner, group });
-    const writes = await measureWrites({ owner, friends, group });
-    const concurrentCreates = await measureConcurrentCreates({ owner, friends });
+    const datasets = {};
+    const explainOnly = args.includes("--explain-only");
+    for (const dataset of DATASETS) {
+      await clearDatabase();
+      const seedStart = performance.now();
+      const { owner, friends, group, seedShape } =
+        await seedBenchmarkData(dataset);
+      const seedMs = Number((performance.now() - seedStart).toFixed(2));
+      if (explainOnly) {
+        datasets[dataset.name] = {
+          seedShape,
+          seedMs,
+          queryPlans: await explainReadQueries({ owner, friend: friends[0] }),
+        };
+        break;
+      }
+      if (profileFriendBalances && dataset.name !== "large") continue;
+      const benchmarkStart = performance.now();
+      const reads = await measureReads({ owner, friends, group });
+      datasets[dataset.name] = {
+        seedShape,
+        seedMs,
+        readRunsPerOperation: READ_RUNS,
+        warmupRunsPerOperation: WARMUP_RUNS,
+        benchmarkMs: Number((performance.now() - benchmarkStart).toFixed(2)),
+        reads,
+        ...(profileFriendBalances
+          ? {
+              friendBalanceProfile: await profileFriendBalanceStages({ owner }),
+            }
+          : {}),
+      };
+    }
 
     console.log(JSON.stringify({
       mongo: {
@@ -460,16 +512,7 @@ const main = async () => {
         binaryVersion: REPLICASET_BINARY_VERSION,
         startupMs: mongoStartupMs,
       },
-      cache: {
-        connected: false,
-        decisionGateP95Ms: 300,
-      },
-      seedShape,
-      readRunsPerOperation: READ_RUNS,
-      warmupRunsPerOperation: WARMUP_RUNS,
-      reads,
-      writes,
-      concurrentCreates,
+      datasets,
     }, null, 2));
   } finally {
     await stopInMemoryMongo();
@@ -477,6 +520,6 @@ const main = async () => {
 };
 
 main().catch((error) => {
-  console.error("Cache decision benchmark failed:", error);
+  console.error("Dashboard read benchmark failed:", error);
   process.exitCode = 1;
 });

@@ -17,9 +17,7 @@ const mocks = vi.hoisted(() => ({
   notificationFindOneAndUpdate: vi.fn(),
   socketSendToUser: vi.fn(),
   socketSendToRoom: vi.fn(),
-  incrementDashboardVersions: vi.fn(),
   incrementGroupBalanceVersion: vi.fn(),
-  logGroupBalanceInvalidation: vi.fn(),
 }));
 
 vi.mock("../../models/Expense.model.js", () => ({
@@ -45,13 +43,8 @@ vi.mock("../../socket/socketManager.js", () => ({
   },
 }));
 
-vi.mock("../../utils/dashboardVersion.js", () => ({
-  incrementDashboardVersions: mocks.incrementDashboardVersions,
-}));
-
 vi.mock("../../utils/groupBalanceVersion.js", () => ({
   incrementGroupBalanceVersion: mocks.incrementGroupBalanceVersion,
-  logGroupBalanceInvalidation: mocks.logGroupBalanceInvalidation,
 }));
 
 import Notification from "../../models/Notification.model.js";
@@ -142,7 +135,6 @@ describe("responding to an expense split", () => {
     vi.spyOn(Notification, "findOneAndUpdate").mockImplementation(
       (...args) => mocks.notificationFindOneAndUpdate(...args),
     );
-    mocks.incrementDashboardVersions.mockResolvedValue(undefined);
     mocks.revisionCreate.mockResolvedValue([]);
   });
 

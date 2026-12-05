@@ -3,9 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   expenseFind: vi.fn(),
   settlementFind: vi.fn(),
-  userFindById: vi.fn(),
-  getCache: vi.fn(),
-  setCache: vi.fn(),
 }));
 
 vi.mock("../../models/Expense.model.js", () => ({
@@ -14,15 +11,6 @@ vi.mock("../../models/Expense.model.js", () => ({
 
 vi.mock("../../models/Settlement.model.js", () => ({
   default: { find: mocks.settlementFind },
-}));
-
-vi.mock("../../models/User.model.js", () => ({
-  default: { findById: mocks.userFindById },
-}));
-
-vi.mock("../../utils/cache.js", () => ({
-  getCache: mocks.getCache,
-  setCache: mocks.setCache,
 }));
 
 import {
@@ -60,9 +48,13 @@ const queryFor = (filter) => {
   );
   const query = {
     populate: vi.fn(),
+    select: vi.fn(),
+    lean: vi.fn(),
     then: (resolve, reject) => Promise.resolve(active).then(resolve, reject),
   };
   query.populate.mockReturnValue(query);
+  query.select.mockReturnValue(query);
+  query.lean.mockReturnValue(query);
   return query;
 };
 
@@ -75,13 +67,6 @@ beforeEach(() => {
   };
   settlementQuery.populate.mockReturnValue(settlementQuery);
   mocks.settlementFind.mockReturnValue(settlementQuery);
-  mocks.userFindById.mockReturnValue({
-    select: vi.fn().mockReturnValue({
-      lean: vi.fn().mockResolvedValue({ dashboardSummaryVersion: 0 }),
-    }),
-  });
-  mocks.getCache.mockResolvedValue(null);
-  mocks.setCache.mockResolvedValue(undefined);
 });
 
 describe("dashboard active expense reads", () => {

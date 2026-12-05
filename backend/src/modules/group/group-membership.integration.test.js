@@ -214,6 +214,79 @@ describe("group membership lifecycle against MongoDB", () => {
     );
   }, 60_000);
 
+  it("uses the group write to serialize a pre-read leave/create race", async () => {
+    const [creator, member] = await createUsers(2);
+    const group = await createGroup([creator, member]);
+    const originalGroupFindOne = Group.findOne;
+    const originalExpenseCreate = Expense.create;
+    const observedSessions = new Set();
+    let initialGroupReads = 0;
+    let releaseInitialReads;
+    const initialReadsReady = new Promise((resolve) => {
+      releaseInitialReads = resolve;
+    });
+    let finishLeave;
+    const leaveFinished = new Promise((resolve) => {
+      finishLeave = resolve;
+    });
+
+    Group.findOne = function (...args) {
+      const query = originalGroupFindOne.apply(this, args);
+      const originalSession = query.session.bind(query);
+      query.session = function (session) {
+        originalSession(session);
+        if (observedSessions.has(session)) return query;
+        observedSessions.add(session);
+        const originalExec = query.exec.bind(query);
+        query.exec = async function (...execArgs) {
+          const result = await originalExec(...execArgs);
+          if (initialGroupReads < 2) {
+            initialGroupReads += 1;
+            if (initialGroupReads === 2) releaseInitialReads();
+            await initialReadsReady;
+          }
+          return result;
+        };
+        return query;
+      };
+      return query;
+    };
+    Expense.create = async function (...args) {
+      if (args[1]?.session) await leaveFinished;
+      return originalExpenseCreate.apply(this, args);
+    };
+
+    try {
+      const leaveResult = leaveGroup(member._id, group._id)
+        .finally(finishLeave);
+      const expenseResult = createGroupExpense(member._id, group._id, {
+        totalAmount: 10,
+        description: "Expense after concurrent leave",
+        splits: [
+          { user: member._id, amount: 5 },
+          { user: creator._id, amount: 5 },
+        ],
+      });
+      const [leaveOutcome, expenseOutcome] = await Promise.allSettled([
+        leaveResult,
+        expenseResult,
+      ]);
+
+      expect(leaveOutcome.status).toBe("fulfilled");
+      expect(expenseOutcome.status).toBe("rejected");
+      const finalGroup = await Group.findById(group._id);
+      const balances = await calculateGroupBalances(creator._id, group._id);
+      const memberEntry = finalGroup.members.find(
+        (entry) => entry.user.toString() === member._id.toString(),
+      );
+      expect(memberEntry.status).toBe("left");
+      expect(amountFor(balances, member._id)).toBe(0);
+    } finally {
+      Group.findOne = originalGroupFindOne;
+      Expense.create = originalExpenseCreate;
+    }
+  }, 60_000);
+
   it("reactivates a former member without changing firstJoinedAt or their balance", async () => {
     const [creator, member] = await createUsers(2);
     const group = await createGroup([creator, member]);

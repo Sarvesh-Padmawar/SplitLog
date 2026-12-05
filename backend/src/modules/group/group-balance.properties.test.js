@@ -1,20 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 import { rupeesToPaise } from "../expenses/expenseMoney.js";
 
 const mocks = vi.hoisted(() => ({
   groupFindOne: vi.fn(),
-  groupFindById: vi.fn(),
   expenseFind: vi.fn(),
   settlementFind: vi.fn(),
-  getCache: vi.fn(),
-  setCache: vi.fn(),
 }));
 
 vi.mock("../../models/Group.model.js", () => ({
   default: {
     findOne: mocks.groupFindOne,
-    findById: mocks.groupFindById,
   },
 }));
 
@@ -30,11 +26,6 @@ vi.mock("../../models/Settlement.model.js", () => ({
   },
 }));
 
-vi.mock("../../utils/cache.js", () => ({
-  getCache: mocks.getCache,
-  setCache: mocks.setCache,
-}));
-
 import { calculateGroupBalances } from "./group.service.js";
 
 const ids = [
@@ -47,7 +38,6 @@ const groupId = "dddddddddddddddddddddddd";
 let group;
 let expenses;
 let settlements;
-let infoSpy;
 
 const signedRupeesToPaise = (amount) =>
   amount < 0
@@ -58,13 +48,8 @@ const installGroupData = () => {
   mocks.groupFindOne.mockReturnValue({
     populate: vi.fn().mockImplementation(async () => group),
   });
-  mocks.groupFindById.mockReturnValue({
-    select: vi.fn().mockResolvedValue({ balanceVersion: 1 }),
-  });
   mocks.expenseFind.mockImplementation(async () => expenses);
   mocks.settlementFind.mockImplementation(async () => settlements);
-  mocks.getCache.mockResolvedValue(null);
-  mocks.setCache.mockResolvedValue(undefined);
 };
 
 beforeEach(() => {
@@ -83,12 +68,7 @@ beforeEach(() => {
   };
   expenses = [];
   settlements = [];
-  infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
   installGroupData();
-});
-
-afterEach(() => {
-  infoSpy.mockRestore();
 });
 
 const randomGroupExpenseArbitrary = fc

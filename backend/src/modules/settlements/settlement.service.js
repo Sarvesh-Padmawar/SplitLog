@@ -6,14 +6,10 @@ import User from "../../models/User.model.js";
 import { calculateFriendBalance, allocateSettlementsFIFO } from "../../utils/balanceUtils.js";
 import { ApiError } from "../../utils/ApiError.js";
 import mongoose from "mongoose";
-import { incrementDashboardVersions } from "../../utils/dashboardVersion.js";
 import { formatRupees } from "../../utils/money.js";
 import { subtract } from "../../utils/money.js";
 import { rupeesToPaise } from "../expenses/expenseMoney.js";
-import {
-  incrementGroupBalanceVersion,
-  logGroupBalanceInvalidation,
-} from "../../utils/groupBalanceVersion.js";
+import { incrementGroupBalanceVersion } from "../../utils/groupBalanceVersion.js";
 import { emitNotificationCreated } from "../notifications/notification.delivery.js";
 import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
 /**
@@ -265,7 +261,6 @@ export const approveSettlement = async ({ userId, settlementId }) => {
   const session = await mongoose.startSession();
 
   let acceptedSettlement;
-  const groupBalanceVersions = [];
 
   try {
     await session.withTransaction(async () => {
@@ -305,13 +300,7 @@ export const approveSettlement = async ({ userId, settlementId }) => {
         );
       }
 
-      // 2. Invalidate both users' dashboard caches.
-      await incrementDashboardVersions(
-        [acceptedSettlement.from, acceptedSettlement.to],
-        session
-      );
-
-      // 3. Collect every affected group.
+      // 2. Collect every affected group.
       const affectedGroupIds = new Set();
 
       // Group-page settlement: its explicitly associated group.
@@ -341,27 +330,14 @@ export const approveSettlement = async ({ userId, settlementId }) => {
         });
       }
 
-      // 4. Invalidate each affected group's balance cache exactly once.
+      // 3. Increment each affected group's concurrency token exactly once.
       for (const groupId of affectedGroupIds) {
-        const version = await incrementGroupBalanceVersion(
-          groupId,
-          session
-        );
-
-        groupBalanceVersions.push({
-          groupId,
-          version,
-        });
+        await incrementGroupBalanceVersion(groupId, session);
       }
     });
   } finally {
     await session.endSession();
   }
-
-  // 5. Log cache invalidations after successful transaction commit.
-  groupBalanceVersions.forEach(({ groupId, version }) => {
-    logGroupBalanceInvalidation(groupId, version);
-  });
 
   return acceptedSettlement;
 };

@@ -13,11 +13,7 @@ const mocks = vi.hoisted(() => ({
   settlementFindOneAndUpdate: vi.fn(),
   friendshipFindOne: vi.fn(),
   friendRequestFindOne: vi.fn(),
-  getCache: vi.fn(),
-  setCache: vi.fn(),
-  incrementDashboardVersions: vi.fn(),
   incrementGroupBalanceVersion: vi.fn(),
-  logGroupBalanceInvalidation: vi.fn(),
   socketSendToUser: vi.fn(),
   socketSendToRoom: vi.fn(),
   socketJoinRoom: vi.fn(),
@@ -77,18 +73,8 @@ vi.mock("../models/User.model.js", () => ({
   },
 }));
 
-vi.mock("../utils/cache.js", () => ({
-  getCache: mocks.getCache,
-  setCache: mocks.setCache,
-}));
-
-vi.mock("../utils/dashboardVersion.js", () => ({
-  incrementDashboardVersions: mocks.incrementDashboardVersions,
-}));
-
 vi.mock("../utils/groupBalanceVersion.js", () => ({
   incrementGroupBalanceVersion: mocks.incrementGroupBalanceVersion,
-  logGroupBalanceInvalidation: mocks.logGroupBalanceInvalidation,
 }));
 
 vi.mock("../utils/balanceUtils.js", () => ({
@@ -205,8 +191,6 @@ describe("client service errors reach HTTP responses", () => {
       },
     ]));
     mocks.settlementFind.mockReturnValue(makeQuery([]));
-    mocks.getCache.mockResolvedValue(null);
-
     const response = await postAndCaptureError(() =>
       leaveGroup(memberId, groupId),
     );

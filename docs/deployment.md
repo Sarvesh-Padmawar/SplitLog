@@ -40,7 +40,6 @@ Set these Render environment variables (use actual service credentials; do not c
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret |
 | `GOOGLE_CLIENT_ID` | Google OAuth client ID used by the backend |
-| `REDIS_URL` | Optional Redis URL; leave unset to disable cache |
 | `LEDGER_DEBUG` | Optional; normally `false` |
 
 Render supplies `PORT`. Do not set `ALLOWED_ORIGINS` to `*`. Production startup fails when `ALLOWED_ORIGINS` or `JWT_SECRET` is missing, or when `COOKIE_SAME_SITE=none`.
