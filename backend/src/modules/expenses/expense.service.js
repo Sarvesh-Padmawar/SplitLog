@@ -2,7 +2,10 @@ import Expense from "../../models/Expense.model.js";
 import Notification from "../../models/Notification.model.js";
 import User from "../../models/User.model.js";
 import { buildSplits } from "./expense.utils.js";
-import { deriveExpenseStatus } from "../../utils/balanceUtils.js";
+import {
+  allocateSettlementsFIFO,
+  deriveExpenseStatus,
+} from "../../utils/balanceUtils.js";
 import { socketManager } from "../../socket/socketManager.js";
 import { emitNotificationCreated } from "../notifications/notification.delivery.js";
 import mongoose from "mongoose";
@@ -1026,19 +1029,60 @@ export const fetchExpenseDetails = async ({ userId, expenseId }) => {
     expense.splits.length === 1 &&
     expense.splits[0].user._id.toString() === payerId;
 
-  // Fetch accepted settlements to know which friends settled this expense
+  // Calculate the accepted payments allocated to this expense for each friend.
   const { default: Settlement } = await import("../../models/Settlement.model.js");
-  const acceptedSettlements = await Settlement.find({
-    status: "accepted",
-    $or: [{ from: me }, { to: me }],
-    expenses: expense._id,
-  });
+  const friendIds = expense.splits
+    .map((split) => split.user._id.toString())
+    .filter((userId) => userId !== payerId);
+  const [sharedExpenses, acceptedSettlements] = await Promise.all([
+    Expense.find(activeExpenseFilter({
+      $or: [
+        { paidBy: payerId, "splits.user": { $in: friendIds } },
+        { paidBy: { $in: friendIds }, "splits.user": payerId },
+      ],
+    })),
+    Settlement.find({
+      status: "accepted",
+      $or: [
+        { from: { $in: friendIds }, to: payerId },
+        { from: payerId, to: { $in: friendIds } },
+      ],
+    }),
+  ]);
+  const allocationsByFriend = {};
+  friendIds.forEach((friendId) => {
+    const pairExpenses = sharedExpenses.filter((sharedExpense) => {
+      const sharedPayerId = sharedExpense.paidBy.toString();
+      const hasCounterpartySplit = sharedExpense.splits.some(
+        (split) => split.user.toString() === friendId,
+      );
+      const hasPayerSplit = sharedExpense.splits.some(
+        (split) => split.user.toString() === payerId,
+      );
 
-  // Map of friendId → settled (either from me or to me covering this expense)
-  const settledFriendIds = new Set();
-  acceptedSettlements.forEach((s) => {
-    const other = s.from.toString() === me ? s.to.toString() : s.from.toString();
-    settledFriendIds.add(other);
+      return (
+        (sharedPayerId === payerId && hasCounterpartySplit) ||
+        (sharedPayerId === friendId && hasPayerSplit)
+      );
+    });
+    const pairSettlements = acceptedSettlements.filter(
+      (settlement) =>
+        (settlement.from.toString() === friendId &&
+          settlement.to.toString() === payerId) ||
+        (settlement.from.toString() === payerId &&
+          settlement.to.toString() === friendId),
+    );
+    const allocationMap = allocateSettlementsFIFO(
+      payerId,
+      friendId,
+      pairExpenses,
+      pairSettlements,
+    );
+    allocationsByFriend[friendId] = allocationMap[expense._id.toString()] || {
+      paidAmountPaise: 0,
+      remainingAmountPaise: 0,
+      status: "open",
+    };
   });
 
   // Build participants list
@@ -1051,8 +1095,16 @@ export const fetchExpenseDetails = async ({ userId, expenseId }) => {
     let settlementStatus = "unsettled";
     if (isPayer) {
       settlementStatus = "paid"; // payer already disbursed
-    } else if (settledFriendIds.has(uid)) {
-      settlementStatus = "paid";
+    } else {
+      const paidAmountPaise = Math.min(
+        split.amountPaise,
+        allocationsByFriend[uid]?.paidAmountPaise || 0,
+      );
+      if (paidAmountPaise === split.amountPaise) {
+        settlementStatus = "paid";
+      } else if (paidAmountPaise > 0) {
+        settlementStatus = "partially_settled";
+      }
     }
 
     return {
@@ -1069,7 +1121,8 @@ export const fetchExpenseDetails = async ({ userId, expenseId }) => {
   });
 
   // Derive overall status and progress metrics
-  const { status, acceptedCount, totalFriends, settledFriends } = deriveExpenseStatus(me, expense, settledFriendIds);
+  const { status, acceptedCount, totalFriends, settledFriends } =
+    deriveExpenseStatus(me, expense, allocationsByFriend);
 
   return {
     id: expense._id,

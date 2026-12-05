@@ -13,11 +13,24 @@ export const validateCreateSettlementInput = (data) => {
       "any.required": "Friend ID is required",
       "string.pattern.base": "Friend ID must be a valid MongoDB ObjectId",
     }),
-    amount: Joi.number().positive().required().messages({
-      "number.base": "Settlement amount must be a number",
-      "number.positive": "Settlement amount must be greater than zero",
-      "any.required": "Settlement amount is required",
-    }),
+    amount: Joi.number()
+      .positive()
+      .custom((amount, helpers) => {
+        if (!/^\d+(?:\.\d{1,2})?$/.test(String(amount))) {
+          return helpers.error("number.precision");
+        }
+        return amount;
+      })
+      .required()
+      .messages({
+        "number.base": "Settlement amount must be a number",
+        "number.positive": "Settlement amount must be greater than zero",
+        "number.precision": "Settlement amount must have no more than two decimal places",
+        "any.required": "Settlement amount is required",
+      }),
+    clientRequestId: Joi.string().min(1).max(128),
+    method: Joi.string().valid("manual", "upi"),
+    reference: Joi.string().max(100),
   }).validate(data);
 
   if (error) {
