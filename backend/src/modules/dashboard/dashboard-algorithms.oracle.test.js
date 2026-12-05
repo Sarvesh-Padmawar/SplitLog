@@ -17,9 +17,7 @@ const mocks = vi.hoisted(() => ({
   expenseFind: vi.fn(),
   friendshipFind: vi.fn(),
   settlementFind: vi.fn(),
-  userFindById: vi.fn(),
-  getCache: vi.fn(),
-  setCache: vi.fn(),
+  userFind: vi.fn(),
 }));
 
 vi.mock("../../models/Expense.model.js", () => ({
@@ -32,15 +30,14 @@ vi.mock("../../models/Settlement.model.js", () => ({
   default: { find: mocks.settlementFind },
 }));
 vi.mock("../../models/User.model.js", () => ({
-  default: { findById: mocks.userFindById },
-}));
-vi.mock("../../utils/cache.js", () => ({
-  getCache: mocks.getCache,
-  setCache: mocks.setCache,
+  default: { find: mocks.userFind },
 }));
 
 const idFor = (index) => index.toString(16).padStart(24, "0");
 const idOf = (value) => (value?._id ?? value).toString();
+const querySelections = [];
+const queryPopulateCalls = [];
+const queryLeanCalls = [];
 
 const makeFixture = (friendCount, expenseSpecs, settlementSpecs) => {
   const people = Array.from({ length: friendCount + 1 }, (_, index) => ({
@@ -128,11 +125,20 @@ const makeFixture = (friendCount, expenseSpecs, settlementSpecs) => {
 
 const queryFor = (resolveResult) => {
   const query = {
-    populate: vi.fn().mockReturnThis(),
+    populate: vi.fn((...args) => {
+      queryPopulateCalls.push(args);
+      return query;
+    }),
     sort: vi.fn().mockReturnThis(),
     limit: vi.fn().mockReturnThis(),
-    select: vi.fn().mockReturnThis(),
-    lean: vi.fn().mockReturnThis(),
+    select: vi.fn((...args) => {
+      querySelections.push(args);
+      return query;
+    }),
+    lean: vi.fn((...args) => {
+      queryLeanCalls.push(args);
+      return query;
+    }),
     then: (resolve, reject) => Promise.resolve(resolveResult()).then(resolve, reject),
   };
   return query;
@@ -144,6 +150,12 @@ const installFixture = (fixture) => {
   );
   mocks.friendshipFind.mockImplementation(() =>
     queryFor(() => fixture.friendships),
+  );
+  mocks.userFind.mockImplementation((filter) =>
+    queryFor(() => {
+      const requestedIds = new Set(filter._id.$in.map(idOf));
+      return fixture.people.filter((person) => requestedIds.has(idOf(person)));
+    }),
   );
   mocks.settlementFind.mockImplementation(() =>
     queryFor(() => fixture.relevantSettlements),
@@ -343,13 +355,9 @@ const expectedFriendBalances = (fixture) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.userFindById.mockReturnValue({
-    select: vi.fn().mockReturnValue({
-      lean: vi.fn().mockResolvedValue({ dashboardSummaryVersion: 0 }),
-    }),
-  });
-  mocks.getCache.mockResolvedValue(null);
-  mocks.setCache.mockResolvedValue(undefined);
+  querySelections.length = 0;
+  queryPopulateCalls.length = 0;
+  queryLeanCalls.length = 0;
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
@@ -511,6 +519,27 @@ describe("dashboard algorithm reference oracle", () => {
         monthStart,
       ),
     );
+  });
+
+  it("uses projected lean records without populate for friend balances", async () => {
+    const fixture = handFixtures[0];
+    installFixture(fixture);
+
+    await expect(
+      fetchFriendBalances({ userId: fixture.owner._id }),
+    ).resolves.toEqual(expectedFriendBalances(fixture));
+
+    expect(mocks.userFind).toHaveBeenCalledWith({
+      _id: { $in: expect.any(Array) },
+    });
+    expect(querySelections).toEqual(expect.arrayContaining([
+      ["user1 user2"],
+      ["_id name username avatar"],
+      ["_id paidBy splits.user splits.amountPaise splits.status"],
+      ["from to status amountPaise expenses allocations.expense allocations.amountPaise"],
+    ]));
+    expect(queryPopulateCalls).toHaveLength(0);
+    expect(queryLeanCalls.length).toBeGreaterThanOrEqual(4);
   });
 
   it("matches the recent-transactions endpoint against the reference on randomized fixtures", async () => {

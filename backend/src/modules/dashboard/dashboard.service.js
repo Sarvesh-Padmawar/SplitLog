@@ -9,35 +9,17 @@ import {
   signedPaiseToRupees,
   signedRupeesToPaise,
   groupLedgerRecordsByCounterparty,
+  getId,
 } from "../../utils/balanceUtils.js";
 import { add } from "../../utils/money.js";
 import { paiseToRupees } from "../expenses/expenseMoney.js";
 import User from "../../models/User.model.js";
-import { getCache, setCache } from "../../utils/cache.js";
 import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
 /**
  * Compiles aggregated dashboard summary values.
  */
 export const fetchDashboardSummary = async ({ userId }) => {
   const me = userId.toString();
-
-    // Read the durable cache version from MongoDB.
-  const user = await User.findById(me)
-    .select("dashboardSummaryVersion")
-    .lean();
-
-  const version = user?.dashboardSummaryVersion ?? 0;
-  const cacheKey = `dashboard:summary:${me}:v${version}`;
-
-  // Return cached summary when available.
-  const cachedSummary = await getCache(cacheKey);
-
-  if (cachedSummary !== null) {
-    console.log("[Dashboard Cache] HIT:", cacheKey);
-    return cachedSummary;
-  }
-
-  console.log("[Dashboard Cache] MISS:", cacheKey);
 
   // Fetch accepted settlements involving user
   const settlements = await Settlement.find({
@@ -64,8 +46,6 @@ export const fetchDashboardSummary = async ({ userId }) => {
     settlements,
     monthStart
   );
-
-  await setCache(cacheKey, summary, 300);
 
   return summary;
 };
@@ -271,24 +251,54 @@ export const fetchRecentTransactions = async ({ userId }) => {
 export const fetchFriendBalances = async ({ userId }) => {
   const me = userId.toString();
 
-  const friendships = await Friendship.find({
+  const friendshipRecords = await Friendship.find({
     $or: [{ user1: me }, { user2: me }],
-  }).populate("user1 user2", "name username avatar");
-
-  if (friendships.length === 0) return [];
-
-  const expenses = await Expense.find(activeExpenseFilter({
-    $or: [
-      { paidBy: me },
-      { splits: { $elemMatch: { user: me } } },
-    ],
-  }))
-    .select("_id paidBy splits date createdAt")
+  })
+    .select("user1 user2")
     .lean();
 
-  const settlements = await Settlement.find({
-    status: "accepted",
-    $or: [{ from: me }, { to: me }],
+  if (friendshipRecords.length === 0) return [];
+
+  const friendIds = friendshipRecords.map((friendship) =>
+    getId(getId(friendship.user1) === me ? friendship.user2 : friendship.user1),
+  );
+
+  const [profiles, expenses, settlements] = await Promise.all([
+    User.find({ _id: { $in: friendIds } })
+      .select("_id name username avatar")
+      .lean(),
+    Expense.find(activeExpenseFilter({
+      $or: [
+        { paidBy: me },
+        { splits: { $elemMatch: { user: me } } },
+      ],
+    }))
+      .select("_id paidBy splits.user splits.amountPaise splits.status")
+      .lean(),
+    Settlement.find({
+      status: "accepted",
+      $or: [{ from: me }, { to: me }],
+    })
+      .select("from to status amountPaise expenses allocations.expense allocations.amountPaise")
+      .lean(),
+  ]);
+
+  const profileById = new Map(
+    profiles.map((profile) => [getId(profile), profile]),
+  );
+  const friendships = friendshipRecords.map((friendship) => {
+    const resolveMember = (memberId) => {
+      if (getId(memberId) === me) return { _id: getId(memberId) };
+      const profile = profileById.get(getId(memberId));
+      if (!profile) {
+        throw new Error(`Missing user profile for friendship member ${getId(memberId)}`);
+      }
+      return profile;
+    };
+    return {
+      user1: resolveMember(friendship.user1),
+      user2: resolveMember(friendship.user2),
+    };
   });
 
   const ledger = calculateNetBalances(me, friendships, expenses, settlements);
