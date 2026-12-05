@@ -17,6 +17,10 @@ import {
   updateExpense,
 } from "../modules/expenses/expense.service.js";
 import {
+  approveSettlement,
+  initiateSettlement,
+} from "../modules/settlements/settlement.service.js";
+import {
   addMember,
   createGroup,
   createGroupExpense,
@@ -231,14 +235,15 @@ const seed = async () => {
       [bob._id.toString()]: 1200,
     },
   });
-  await Settlement.create({
+  const partialSettlement = await initiateSettlement({
     from: bob._id,
-    to: alice._id,
-    amountPaise: 500,
-    currency: "INR",
-    status: "accepted",
-    expenses: [partialExpense._id],
-    allocations: [{ expense: partialExpense._id, amountPaise: 500 }],
+    friendId: alice._id,
+    amount: 5,
+    clientRequestId: "demo-partial-settlement",
+  });
+  await approveSettlement({
+    userId: alice._id,
+    settlementId: partialSettlement._id,
   });
 
   await createAndAcceptGroupExpense({

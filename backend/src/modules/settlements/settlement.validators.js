@@ -28,7 +28,7 @@ export const validateCreateSettlementInput = (data) => {
         "number.precision": "Settlement amount must have no more than two decimal places",
         "any.required": "Settlement amount is required",
       }),
-    clientRequestId: Joi.string().min(1),
+    clientRequestId: Joi.string().min(1).max(128),
     method: Joi.string().valid("manual", "upi"),
     reference: Joi.string().max(100),
   }).validate(data);

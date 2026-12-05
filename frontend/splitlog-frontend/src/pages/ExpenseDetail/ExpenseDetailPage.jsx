@@ -87,6 +87,7 @@ function ParticipantRow({ p }) {
     settled: "text-emerald-400",
     unsettled: "text-amber-400",
     open: "text-amber-400",
+    partially_settled: "text-indigo-400",
   };
 
   return (
@@ -149,6 +150,8 @@ function ParticipantRow({ p }) {
             <span className="flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5" /> Settled
             </span>
+          ) : p.settlementStatus === "partially_settled" ? (
+            <span>Partially settled</span>
           ) : p.responseStatus === "rejected" ? (
             <span className="flex items-center gap-1 text-red-400">
               <XCircle className="w-3.5 h-3.5" /> Rejected

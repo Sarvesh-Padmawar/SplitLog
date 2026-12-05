@@ -19,6 +19,7 @@ import {
   declineSettlement,
   initiateSettlement,
 } from "./settlement.service.js";
+import { fetchExpenseDetails } from "../expenses/expense.service.js";
 
 const mocks = vi.hoisted(() => ({
   emitNotificationCreated: vi.fn(),
@@ -113,6 +114,29 @@ beforeEach(async () => {
 });
 
 describe("partial friend settlements", () => {
+  it("reports a partial allocation as partially settled in expense details", async () => {
+    const { debtor, creditor } = await createFriends();
+    const expense = await createDebt(debtor, creditor, 1000);
+    const settlement = await requestPartial(debtor, creditor, 375);
+    await approveSettlement({
+      userId: creditor._id,
+      settlementId: settlement._id,
+    });
+
+    const details = await fetchExpenseDetails({
+      userId: creditor._id,
+      expenseId: expense._id,
+    });
+
+    expect(details.status).toBe("partially_settled");
+    expect(details.settledFriends).toBe(0);
+    expect(
+      details.participants.find(
+        (participant) => participant.userId === debtor._id.toString(),
+      ).settlementStatus,
+    ).toBe("partially_settled");
+  });
+
   it("accepts partial requests and settles the remaining balance exactly", async () => {
     const { debtor, creditor } = await createFriends();
     await createDebt(debtor, creditor, 1000);

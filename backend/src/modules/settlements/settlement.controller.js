@@ -17,12 +17,13 @@ export const createSettlement = asyncHandler(async (req, res) => {
     return res.status(400).json({ message: validation.error });
   }
 
-  const { friendId, amount } = validation.value;
+  const { friendId, amount, clientRequestId } = validation.value;
 
   const settlement = await settlementService.initiateSettlement({
     from,
     friendId,
     amount: Number(amount),
+    clientRequestId,
   });
 
   return res.status(201).json({
