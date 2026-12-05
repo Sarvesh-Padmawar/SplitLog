@@ -2,17 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   groupFindOne: vi.fn(),
-  groupFindById: vi.fn(),
   expenseFind: vi.fn(),
   settlementFind: vi.fn(),
-  getCache: vi.fn(),
-  setCache: vi.fn(),
 }));
 
 vi.mock("../../models/Group.model.js", () => ({
   default: {
     findOne: mocks.groupFindOne,
-    findById: mocks.groupFindById,
   },
 }));
 
@@ -26,11 +22,6 @@ vi.mock("../../models/Settlement.model.js", () => ({
   default: {
     find: mocks.settlementFind,
   },
-}));
-
-vi.mock("../../utils/cache.js", () => ({
-  getCache: mocks.getCache,
-  setCache: mocks.setCache,
 }));
 
 import { calculateGroupBalances } from "./group.service.js";
@@ -85,9 +76,6 @@ beforeEach(() => {
   mocks.groupFindOne.mockReturnValue({
     populate: vi.fn().mockResolvedValue(group),
   });
-  mocks.groupFindById.mockReturnValue({
-    select: vi.fn().mockResolvedValue({ balanceVersion: 1 }),
-  });
   mocks.expenseFind.mockImplementation((filter) =>
     Promise.resolve(
       expenses.filter(
@@ -105,8 +93,6 @@ beforeEach(() => {
       allocations: [{ expense: expenses[0]._id, amountPaise: 500 }],
     },
   ]);
-  mocks.getCache.mockResolvedValue(null);
-  mocks.setCache.mockResolvedValue(undefined);
 });
 
 describe("group balance rupee characterization", () => {

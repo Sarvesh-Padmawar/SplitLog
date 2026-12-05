@@ -7,12 +7,7 @@ import Settlement from "../../models/Settlement.model.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { socketManager } from "../../socket/socketManager.js";
 import { emitNotificationCreated } from "../notifications/notification.delivery.js";
-import { incrementDashboardVersions } from "../../utils/dashboardVersion.js";
-import { getCache, setCache } from "../../utils/cache.js";
-import {
-  incrementGroupBalanceVersion,
-  logGroupBalanceInvalidation,
-} from "../../utils/groupBalanceVersion.js";
+import { incrementGroupBalanceVersion } from "../../utils/groupBalanceVersion.js";
 import { allocateSettlementsFIFO } from "../../utils/balanceUtils.js";
 import { allocate } from "../expenses/splitEngine.js";
 import { formatRupees, sum } from "../../utils/money.js";
@@ -181,7 +176,6 @@ export const addMember = async (creatorId, groupId, targetUsername) => {
   const targetUserId = targetUser._id;
   const session = await mongoose.startSession();
   const notificationsToEmit = [];
-  let groupBalanceVersion;
   let group;
 
   try {
@@ -216,7 +210,7 @@ export const addMember = async (creatorId, groupId, targetUsername) => {
       }
       await group.save({ session });
 
-      groupBalanceVersion = await incrementGroupBalanceVersion(groupId, session);
+      await incrementGroupBalanceVersion(groupId, session);
       const creator = await User.findById(creatorId).select("name").session(session);
       const notification = new Notification({
         recipient: targetUserId,
@@ -231,7 +225,6 @@ export const addMember = async (creatorId, groupId, targetUsername) => {
     await session.endSession();
   }
 
-  logGroupBalanceInvalidation(groupId, groupBalanceVersion);
   await group.populate("members.user", "name username email avatar");
   const response = serializeGroupMembership(group);
   socketManager.joinRoom(targetUserId.toString(), `group:${group._id}`);
@@ -249,7 +242,6 @@ export const removeMember = async (
 ) => {
   const session = await mongoose.startSession();
   const notificationsToEmit = [];
-  let groupBalanceVersion;
   let group;
 
   try {
@@ -281,7 +273,7 @@ export const removeMember = async (
       entry.removedBy = creatorId;
       entry.removeReason = reason?.trim() || null;
       await group.save({ session });
-      groupBalanceVersion = await incrementGroupBalanceVersion(groupId, session);
+      await incrementGroupBalanceVersion(groupId, session);
 
       const creator = await User.findById(creatorId).select("name").session(session);
       const notification = new Notification({
@@ -297,7 +289,6 @@ export const removeMember = async (
     await session.endSession();
   }
 
-  logGroupBalanceInvalidation(groupId, groupBalanceVersion);
   await group.populate("members.user", "name username email avatar");
   const response = serializeGroupMembership(group);
   socketManager.leaveRoom(targetUserId.toString(), `group:${group._id}`);
@@ -344,8 +335,6 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
 
   let expense;
   let finalSplits = [];
-  let participants = new Set();
-  let groupBalanceVersion;
   let isReplay = false;
   let duplicateKeyError;
 
@@ -445,11 +434,6 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
           status: userId === payerId ? "accepted" : "pending",
         }));
 
-      participants = new Set([
-        paidById.toString(),
-        ...finalSplits.map((split) => split.user.toString()),
-      ]);
-
       if (clientRequestId) {
         const existing = await findExpenseByClientRequestId(
           paidById,
@@ -505,14 +489,8 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
         session,
       );
 
-      // 7. Invalidate dashboard caches atomically.
-      // 7. Invalidate dashboard and group balance caches atomically.
-      await incrementDashboardVersions([...participants], session);
-
-      groupBalanceVersion = await incrementGroupBalanceVersion(
-        groupId,
-        session,
-      );
+      // This write conflicts with leaveGroup's group-document write.
+      await incrementGroupBalanceVersion(groupId, session);
 
     });
   } catch (error) {
@@ -548,8 +526,6 @@ export const createGroupExpense = async (paidById, groupId, expenseData) => {
   if (isReplay) {
     return expense;
   }
-
-  logGroupBalanceInvalidation(groupId, groupBalanceVersion);
 
   // 8. Send notifications after successful commit.
   try {
@@ -677,28 +653,6 @@ export const calculateGroupBalances = async (
       "Access denied. You are not a member of this group",
     );
   }
-
-  // 4. Check Redis cache for group balances
-  const balanceVersion = group.balanceVersion ?? 0;
-  const cacheKey = `group:balances:${groupId}:v${balanceVersion}`;
-
-  const cachedBalances = session ? null : await getCache(cacheKey);
-
-  if (cachedBalances) {
-    // A concurrent commit can invalidate the version read before the cache lookup.
-    const latestGroup = await Group.findById(groupId).select("balanceVersion");
-    if ((latestGroup?.balanceVersion ?? 0) !== balanceVersion) {
-      return calculateGroupBalances(userId, groupId);
-    }
-    console.info(
-      `[Group Balance Cache] HIT group:${groupId} v${balanceVersion}`,
-    );
-    return cachedBalances;
-  }
-
-  console.info(
-    `[Group Balance Cache] MISS group:${groupId} v${balanceVersion}`,
-  );
 
   // 4. Fetch all group expenses (non-deleted ones)
   let expensesQuery = Expense.find(activeExpenseFilter({ group: groupId }));
@@ -892,27 +846,11 @@ export const calculateGroupBalances = async (
     settlements,
   };
 
-  // Avoid returning or caching a calculation based on a version changed mid-flight.
-  if (!session) {
-    const latestGroup = await Group.findById(groupId).select("balanceVersion");
-    if ((latestGroup?.balanceVersion ?? 0) !== balanceVersion) {
-      return calculateGroupBalances(userId, groupId);
-    }
-
-    await setCache(cacheKey, result, 300);
-    const latestGroupAfterCache =
-      await Group.findById(groupId).select("balanceVersion");
-    if ((latestGroupAfterCache?.balanceVersion ?? 0) !== balanceVersion) {
-      return calculateGroupBalances(userId, groupId);
-    }
-  }
-
   return result;
 };
 
 export const leaveGroup = async (userId, groupId) => {
   const session = await mongoose.startSession();
-  let groupBalanceVersion;
   const notificationsToEmit = [];
   let group;
 
@@ -958,10 +896,7 @@ export const leaveGroup = async (userId, groupId) => {
       entry.removedBy = null;
       entry.removeReason = null;
       await group.save({ session });
-      groupBalanceVersion = await incrementGroupBalanceVersion(
-        groupId,
-        session,
-      );
+      await incrementGroupBalanceVersion(groupId, session);
 
       const leaver = await User.findById(userId)
         .select("name")
@@ -977,7 +912,6 @@ export const leaveGroup = async (userId, groupId) => {
       notificationsToEmit.push(notification);
     });
 
-    logGroupBalanceInvalidation(groupId, groupBalanceVersion);
     const updatedGroup = await Group.findById(groupId).populate(
       "members.user",
       "name username email avatar",

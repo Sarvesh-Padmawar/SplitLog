@@ -9,11 +9,7 @@ import {
 import { ApiError } from "../../utils/ApiError.js";
 import { serializeMoneyPayload } from "../../utils/moneySerialization.js";
 import mongoose from "mongoose";
-import { incrementDashboardVersions } from "../../utils/dashboardVersion.js";
-import {
-  incrementGroupBalanceVersion,
-  logGroupBalanceInvalidation,
-} from "../../utils/groupBalanceVersion.js";
+import { incrementGroupBalanceVersion } from "../../utils/groupBalanceVersion.js";
 import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
 import { serializeGroupMembership } from "../../utils/groupMembers.js";
 /**
@@ -106,7 +102,6 @@ export const processSettlementResponse = async ({
   const session = await mongoose.startSession();
 
   let settlement;
-  let groupBalanceVersion;
 
   try {
     await session.withTransaction(async () => {
@@ -165,28 +160,14 @@ export const processSettlementResponse = async ({
       notification.read = true;
       await notification.save({ session });
 
-      // 4. Invalidate both dashboard caches only on acceptance.
-      // 4. Invalidate dashboard and group balance caches on acceptance.
       if (status === "accepted") {
-        await incrementDashboardVersions(
-          [settlement.from, settlement.to],
-          session
-        );
-
         if (settlement.group) {
-          groupBalanceVersion = await incrementGroupBalanceVersion(
-            settlement.group,
-            session
-          );
+          await incrementGroupBalanceVersion(settlement.group, session);
         }
       }
     });
   } finally {
     await session.endSession();
-  }
-
-  if (groupBalanceVersion !== undefined) {
-    logGroupBalanceInvalidation(settlement.group, groupBalanceVersion);
   }
 
   // 5. Emit socket event only after successful commit.

@@ -6,11 +6,7 @@ import { deriveExpenseStatus } from "../../utils/balanceUtils.js";
 import { socketManager } from "../../socket/socketManager.js";
 import { emitNotificationCreated } from "../notifications/notification.delivery.js";
 import mongoose from "mongoose";
-import { incrementDashboardVersions } from "../../utils/dashboardVersion.js";
-import {
-  incrementGroupBalanceVersion,
-  logGroupBalanceInvalidation,
-} from "../../utils/groupBalanceVersion.js";
+import { incrementGroupBalanceVersion } from "../../utils/groupBalanceVersion.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { allocate } from "./splitEngine.js";
 import { formatRupees, sum, subtract } from "../../utils/money.js";
@@ -55,7 +51,7 @@ const getAcceptedGroupSplitSignature = (paidBy, splits) =>
  */
 /**
  * Creates a new expense, generates splits, and dispatches notifications.
- * Expense creation and dashboard version updates are atomic.
+ * Expense creation and its associated database writes are atomic.
  */
 export const createExpense = async ({
   paidBy,
@@ -162,7 +158,6 @@ export const createExpense = async ({
         session,
       );
 
-      await incrementDashboardVersions([...participants], session);
     });
   } catch (error) {
     if (clientRequestId && isDuplicateKeyError(error)) {
@@ -273,7 +268,7 @@ export const previewExpenseSplit = ({
  */
 /**
  * Responds to an expense split (accept or reject).
- * Expense update and dashboard version increments are atomic.
+ * Expense update and its associated database writes are atomic.
  */
 export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
   if (!["accepted", "rejected"].includes(status)) {
@@ -283,7 +278,6 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
   const session = await mongoose.startSession();
   let expense;
   let readNotification;
-  let groupBalanceVersion;
 
   try {
     await session.withTransaction(async () => {
@@ -408,8 +402,6 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
         ...expense.splits.map((s) => s.user),
       ];
 
-      await incrementDashboardVersions(participants, session);
-
       readNotification = await Notification.findOneAndUpdate(
         {
           recipient: userId,
@@ -422,18 +414,11 @@ export const respondToExpenseSplit = async ({ userId, expenseId, status }) => {
       );
 
       if (status === "accepted" && expense.group) {
-        groupBalanceVersion = await incrementGroupBalanceVersion(
-          expense.group,
-          session
-        );
+        await incrementGroupBalanceVersion(expense.group, session);
       }
     });
   } finally {
     await session.endSession();
-  }
-
-  if (groupBalanceVersion !== undefined) {
-    logGroupBalanceInvalidation(expense.group, groupBalanceVersion);
   }
 
   if (readNotification) {
@@ -520,7 +505,6 @@ export const updateExpense = async ({
   const session = await mongoose.startSession();
   let updatedExpense;
   let oldParticipants = [];
-  let groupBalanceVersion;
   let changed = false;
 
   try {
@@ -733,27 +717,12 @@ export const updateExpense = async ({
       );
       changed = true;
 
-      // Include old and new participants to refresh everyone affected.
-      const affectedParticipants = [
-        ...oldParticipants,
-        expense.paidBy,
-        ...finalSplits.map((s) => s.user),
-      ];
-
-      await incrementDashboardVersions(
-        affectedParticipants,
-        session
-      );
-
       if (
         expense.group &&
         oldGroupBalanceSignature !==
           getAcceptedGroupSplitSignature(expense.paidBy, finalSplits)
       ) {
-        groupBalanceVersion = await incrementGroupBalanceVersion(
-          expense.group,
-          session
-        );
+        await incrementGroupBalanceVersion(expense.group, session);
       }
 
       updatedExpense = expense;
@@ -764,10 +733,6 @@ export const updateExpense = async ({
 
   if (!changed) {
     return updatedExpense;
-  }
-
-  if (groupBalanceVersion !== undefined) {
-    logGroupBalanceInvalidation(updatedExpense.group, groupBalanceVersion);
   }
 
   // Notifications are sent only after the transaction commits.
@@ -854,7 +819,6 @@ export const removeExpense = async ({ userId, expenseId, deleteReason }) => {
 
   let deletedExpense;
   let participants = [];
-  let groupBalanceVersion;
 
   try {
     await session.withTransaction(async () => {
@@ -957,23 +921,13 @@ export const removeExpense = async ({ userId, expenseId, deleteReason }) => {
         { session }
       );
 
-      // Invalidate every affected dashboard.
-      await incrementDashboardVersions(participants, session);
-
       if (expense.group) {
-        groupBalanceVersion = await incrementGroupBalanceVersion(
-          expense.group,
-          session
-        );
+        await incrementGroupBalanceVersion(expense.group, session);
       }
 
     });
   } finally {
     await session.endSession();
-  }
-
-  if (groupBalanceVersion !== undefined) {
-    logGroupBalanceInvalidation(deletedExpense.group, groupBalanceVersion);
   }
 
   // Notifications are sent only after successful commit.

@@ -3,11 +3,8 @@ import http from "http";
 import app from "./app.js";
 import connectDB from "./config/db.js";
 import { initSocket } from "./socket/index.js";
-import { connectRedis } from "./config/redis.js";
 
 await connectDB(); // 🔥 VERY IMPORTANT (await)
-
-await connectRedis();
 
 const PORT = process.env.PORT || 5000;
 

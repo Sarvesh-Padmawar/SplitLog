@@ -20,7 +20,6 @@ const mocks = vi.hoisted(() => ({
   notificationCreate: vi.fn(),
   emitNotificationCreated: vi.fn(),
   sendToUser: vi.fn(),
-  incrementDashboardVersions: vi.fn(),
 }));
 
 vi.mock("../../models/Expense.model.js", () => ({
@@ -53,10 +52,6 @@ vi.mock("../../socket/socketManager.js", () => ({
 
 vi.mock("../notifications/notification.delivery.js", () => ({
   emitNotificationCreated: mocks.emitNotificationCreated,
-}));
-
-vi.mock("../../utils/dashboardVersion.js", () => ({
-  incrementDashboardVersions: mocks.incrementDashboardVersions,
 }));
 
 import { createExpense } from "./expense.service.js";
@@ -156,7 +151,6 @@ describe("expense creation idempotency", () => {
       return { _id: "notification-id" };
     });
     mocks.emitNotificationCreated.mockResolvedValue(undefined);
-    mocks.incrementDashboardVersions.mockResolvedValue(undefined);
     mocks.revisionCreate.mockResolvedValue([]);
   });
 

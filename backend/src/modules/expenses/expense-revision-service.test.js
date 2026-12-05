@@ -23,9 +23,7 @@ const mocks = vi.hoisted(() => ({
   emitNotificationCreated: vi.fn(),
   sendToUser: vi.fn(),
   sendToRoom: vi.fn(),
-  incrementDashboardVersions: vi.fn(),
   incrementGroupBalanceVersion: vi.fn(),
-  logGroupBalanceInvalidation: vi.fn(),
 }));
 
 vi.mock("../../models/Friendship.model.js", () => ({
@@ -76,13 +74,8 @@ vi.mock("../notifications/notification.delivery.js", () => ({
   emitNotificationCreated: mocks.emitNotificationCreated,
 }));
 
-vi.mock("../../utils/dashboardVersion.js", () => ({
-  incrementDashboardVersions: mocks.incrementDashboardVersions,
-}));
-
 vi.mock("../../utils/groupBalanceVersion.js", () => ({
   incrementGroupBalanceVersion: mocks.incrementGroupBalanceVersion,
-  logGroupBalanceInvalidation: mocks.logGroupBalanceInvalidation,
 }));
 
 import {
@@ -161,9 +154,7 @@ describe("expense revision service behavior", () => {
     mocks.notificationCreate.mockResolvedValue({ _id: "notification-id" });
     mocks.notificationFindOne.mockResolvedValue(null);
     mocks.emitNotificationCreated.mockResolvedValue(undefined);
-    mocks.incrementDashboardVersions.mockResolvedValue(undefined);
     mocks.incrementGroupBalanceVersion.mockResolvedValue(1);
-    mocks.logGroupBalanceInvalidation.mockImplementation(() => {});
     installExpenseRead();
   });
 

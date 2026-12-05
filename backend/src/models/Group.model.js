@@ -71,6 +71,7 @@ const groupSchema = new mongoose.Schema(
       default: true,
     },
 
+    // Transaction conflict token for leaveGroup versus createGroupExpense.
     balanceVersion: {
       type: Number,
       default: 0,

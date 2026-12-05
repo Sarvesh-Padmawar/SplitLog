@@ -5,6 +5,7 @@ export const incrementGroupBalanceVersion = async (groupId, session) => {
     throw new Error("MongoDB session is required to increment group balance versions");
   }
 
+  // This write is the transaction conflict token for leaveGroup and group expense creation.
   const result = await Group.updateOne(
     { _id: groupId },
     { $inc: { balanceVersion: 1 } },
@@ -12,21 +13,6 @@ export const incrementGroupBalanceVersion = async (groupId, session) => {
   );
 
   if (result.matchedCount !== 1) {
-    throw new Error(`Group ${groupId} not found while invalidating balances`);
+    throw new Error(`Group ${groupId} not found while updating its balance token`);
   }
-
-  const group = await Group.findById(groupId)
-    .select("balanceVersion")
-    .session(session);
-  if (!group) {
-    throw new Error(`Group ${groupId} not found while reading balance version`);
-  }
-
-  return group.balanceVersion ?? 0;
-};
-
-export const logGroupBalanceInvalidation = (groupId, balanceVersion) => {
-  console.info(
-    `[Group Balance Cache] INVALIDATED group:${groupId} v${balanceVersion}`
-  );
 };

@@ -75,7 +75,6 @@ Vite proxies `/api/*` to `http://localhost:5000`. Set `VITE_SOCKET_URL` to the b
 | `GOOGLE_CLIENT_ID` | Google sign-in | Google OAuth client ID. |
 | `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` | Email features | SMTP transport and sender settings. |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Uploads | Cloudinary credentials. |
-| `REDIS_URL` | No | Enables Redis caching when configured. |
 | `LEDGER_DEBUG` | No | Enables extra ledger diagnostics when set to `true`. |
 
 ### Environment safety
