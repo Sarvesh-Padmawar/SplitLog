@@ -144,11 +144,11 @@ All values are milliseconds, p50/p95 from 30 timed calls after five warm-ups.
 
 The active user query returns 10,000 personal plus 500 group expenses; its two OR branches overlap, accounting for the higher examined-document count. Remaining read cost includes fetching/materializing all active expense documents and per-pair balance/FIFO work. A follow-up single-pass aggregation could group accepted split amounts and settlement allocations by counterparty in MongoDB, but must preserve legacy allocation behavior, tombstone exclusion, pending/rejected splits, and exact paise arithmetic before replacing these reads.
 
-### Cache decision
+### C2 initial cache decision (superseded by C2b below)
 
-The C2 gate requires large-dataset uncached p95 below 300 ms for both `fetchDashboardSummary` and `fetchFriendBalances`, and below 500 ms for `fetchRecentTransactions`. Summary (294.73 ms) and recent transactions (455.20 ms) meet their thresholds; friend balances (896.60 ms) does not.
+The initial C2 gate required large-dataset uncached p95 below 300 ms for both `fetchDashboardSummary` and `fetchFriendBalances`, and below 500 ms for `fetchRecentTransactions`. Summary (294.73 ms) and recent transactions (455.20 ms) met their thresholds; the first friend-balance run (896.60 ms) did not.
 
-**Decision: retain Redis and all dashboard-version plumbing.** The gate is not met. The p95 friend-balance result had a large outlier, but its p50 was also 683.87 ms, so the failure is not solely that outlier. No Redis dependency, `REDIS_URL`, `User.dashboardSummaryVersion`, or increment helper was removed. Group balance-version behavior remains untouched.
+The C2b repeated measurements and query optimization below supersede that initial decision.
 
 ### Correctness and validation
 
@@ -160,3 +160,59 @@ Test-only reference implementations were retained for the prior calculations. Ha
 - Frontend build: passed; existing stale Browserslist data and large-chunk warnings remain.
 
 The first oracle run exposed an incorrect `signedRupeesToPaise` import in the test-only reference helper; that was corrected and the oracle passed against unchanged application code before optimization. The first full unit-suite run then exposed two old query mocks that did not implement the newly used `.select()`/`.lean()` chain; the mocks were updated and the full suite passed. No application bug was found. Benchmark timings were noisy in some p95 tails, particularly friend balances and the single-pair ledger, and MongoDB emitted existing Mongoose deprecation warnings.
+
+## C2b friend-balance repeat and cache decision
+
+Branch: `c2b-friend-balances`
+
+### Three-run measurements before the focused query change
+
+The benchmark used one in-memory replica-set database seeded with 10,000 active personal expenses, 100 personal tombstones, 3 friends, and the same settlement fixture; the three timed batches reused that unchanged fixture. Each batch had five warm-ups and 30 timed calls. Values are p50/p95 milliseconds.
+
+| Read path | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| `fetchFriendBalances` | 258.75 / 295.34 | 251.72 / 291.63 | 259.88 / 302.47 |
+| `getLedgerWithFriend` | 543.07 / 560.37 | 543.31 / 572.04 | 532.56 / 574.49 |
+
+The earlier `getLedgerWithFriend` p95 of 2,007.93 ms was not reproduced: its p50 was about 533–543 ms in these runs, and its three p95s clustered at 560–574 ms. After the friend-balance change, it remained similar:
+
+| Read path | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| `getLedgerWithFriend` | 544.75 / 587.95 | 531.61 / 579.36 | 532.53 / 576.67 |
+
+The 2,007.93 ms tail is therefore an isolated run-level outlier, not a sustained regression. The original 30-sample run did not retain per-request traces, so its specific stall cannot be attributed more precisely; small-sample p95s are sensitive to a few delayed requests.
+
+### Friend-balance profile
+
+The profile executes the same lean Mongoose queries as the endpoint and separates query/transfer from the balance calculation. With the projection change applied, ten samples on the 10k fixture reported:
+
+| Stage | p50 ms | p95 ms |
+|---|---:|---:|
+| Query and transfer | 163.56 | 171.40 |
+| Mongoose hydration | 0.00 | 0.00 |
+| Counterparty grouping and balance calculation | 72.31 | 90.60 |
+| Full endpoint | 221.08 | 258.96 |
+
+Query and transfer remained the largest part of endpoint time (about 74% of p50). Hydration is zero because every query returns lean records. The query now selects friendship IDs, fetches only friend profile fields, selects only required split/settlement fields, and runs profile, expense, and settlement reads concurrently. The friendship/profile relationship is assembled in memory rather than populated.
+
+### Three-run measurements after the focused query change
+
+| Read path | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| `fetchFriendBalances` | 242.71 / 275.59 | 220.51 / 247.35 | 217.01 / 244.18 |
+| `getLedgerWithFriend` | 544.75 / 587.95 | 531.61 / 579.36 | 532.53 / 576.67 |
+
+The three friend-balance p95s are all below 300 ms. Combined with the C2 large-fixture results (`fetchDashboardSummary` p95 294.73 ms; `fetchRecentTransactions` p95 455.20 ms), all C2 cache-removal gates are met.
+
+### Cache removal and concurrency-token verification
+
+Redis, its connection startup, cache helpers and smoke-test scripts, the per-user dashboard summary version field/increment helper, and cache-only reads/writes were removed. The root/backend dependency manifests and lockfiles no longer include the Redis package; the Redis URL setting was removed from the backend example environment, README, and deployment documentation. `Group.balanceVersion` and all transaction increments remain because they are a write-conflict token for leaving versus group-expense creation, not cache plumbing.
+
+A deterministic real-database race test pauses both transactions after reading the active group and delays the expense write until the leave transaction commits. With the group version write present, leave succeeds and the stale expense transaction is rejected. For the required temporary experiment, the `Group.updateOne($inc balanceVersion)` write was replaced with a no-op: the new race test failed because the expense operation fulfilled after the member had left. The write was restored and the test passed again.
+
+Validation after removal:
+
+- Backend unit tests: 33 files, 194 tests passed.
+- Real-database integration tests: 2 files, 23 tests passed in 32.52 seconds.
+- Frontend lint: passed with the existing `MobileSidebar.jsx` hook-dependency warning.
+- Frontend build: passed with existing stale Browserslist data and large-chunk warnings.

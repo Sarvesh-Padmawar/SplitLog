@@ -7,10 +7,23 @@ import Group from "../models/Group.model.js";
 import Settlement from "../models/Settlement.model.js";
 import User from "../models/User.model.js";
 import { activeExpenseFilter } from "../utils/expenseRevisions.js";
+import { calculateNetBalances } from "../utils/balanceUtils.js";
 
 const REPLICASET_BINARY_VERSION = process.env.MONGOMS_VERSION || "7.0.14";
 const READ_RUNS = 30;
 const WARMUP_RUNS = 5;
+const PROFILE_RUNS = 10;
+const args = process.argv.slice(2);
+const focusArg = args.find((arg) => arg.startsWith("--focus="));
+const focusOperations = focusArg
+  ? new Set(focusArg.slice("--focus=".length).split(","))
+  : null;
+const repeatArg = args.find((arg) => arg.startsWith("--repeat="));
+const repeatCount = repeatArg ? Number(repeatArg.slice("--repeat=".length)) : 1;
+const profileFriendBalances = args.includes("--profile-friend-balances");
+if (!Number.isInteger(repeatCount) || repeatCount < 1) {
+  throw new Error("--repeat must be a positive integer.");
+}
 const DATASETS = [
   {
     name: "large",
@@ -199,7 +212,7 @@ const seedBenchmarkData = async (dataset) => {
 
   const group = dataset.activeGroupExpenses > 0
     ? await Group.create({
-        name: "Cache benchmark group",
+        name: "Dashboard benchmark group",
         description: "Seeded for standalone dashboard performance measurements",
         createdBy: owner._id,
         members: [owner, friends[0], friends[1]].map((user) => ({
@@ -328,12 +341,6 @@ const runController = (handler, req) => new Promise((resolve, reject) => {
 });
 
 const measureReads = async ({ owner, friends, group }) => {
-  delete process.env.REDIS_URL;
-  const { default: redisClient } = await import("../config/redis.js");
-  if (redisClient.isReady) {
-    throw new Error("Cache benchmark requires Redis to remain disconnected.");
-  }
-
   const dashboard = await import("../modules/dashboard/dashboard.service.js");
   const { getLedger, getLedgerWithFriend } = await import("../controllers/ledger.controller.js");
   const operations = {
@@ -352,31 +359,20 @@ const measureReads = async ({ owner, friends, group }) => {
       groupService.calculateGroupBalances(owner._id, group._id);
   }
 
-  const originalLog = console.log;
-  const originalInfo = console.info;
-  console.log = (...args) => {
-    if (
-      typeof args[0] === "string"
-      && (args[0].startsWith("[Dashboard Cache]")
-        || args[0].startsWith("[Group Balance Cache]"))
-    ) return;
-    originalLog(...args);
-  };
-  console.info = (...args) => {
-    if (
-      typeof args[0] === "string"
-      && args[0].startsWith("[Group Balance Cache]")
-    ) return;
-    originalInfo(...args);
-  };
-  try {
-    const results = {};
-    for (const [name, operation] of Object.entries(operations)) {
+  const selectedOperations = Object.entries(operations).filter(
+    ([name]) => !focusOperations || focusOperations.has(name),
+  );
+  if (focusOperations && selectedOperations.length !== focusOperations.size) {
+    const available = Object.keys(operations).join(", ");
+    throw new Error(`Unknown focus operation. Available: ${available}`);
+  }
+
+  const results = {};
+  for (const [name, operation] of selectedOperations) {
+    results[name] = [];
+    for (let repeat = 0; repeat < repeatCount; repeat += 1) {
       for (let index = 0; index < WARMUP_RUNS; index += 1) {
         await operation();
-      }
-      if (redisClient.isReady) {
-        throw new Error("Redis connected during cache-disabled warm-up.");
       }
       const timings = [];
       for (let index = 0; index < READ_RUNS; index += 1) {
@@ -384,13 +380,89 @@ const measureReads = async ({ owner, friends, group }) => {
         await operation();
         timings.push(performance.now() - start);
       }
-      results[name] = summarizeTimings(timings);
+      results[name].push(summarizeTimings(timings));
     }
-    return results;
-  } finally {
-    console.log = originalLog;
-    console.info = originalInfo;
   }
+  return results;
+};
+
+const profileFriendBalanceStages = async ({ owner }) => {
+  const me = owner._id.toString();
+  const expenseFilter = activeExpenseFilter({
+    $or: [
+      { paidBy: owner._id },
+      { splits: { $elemMatch: { user: owner._id } } },
+    ],
+  });
+  const settlementFilter = {
+    status: "accepted",
+    $or: [{ from: owner._id }, { to: owner._id }],
+  };
+  const friendshipFilter = {
+    $or: [{ user1: owner._id }, { user2: owner._id }],
+  };
+
+  const phases = {
+    queryAndTransfer: [],
+    hydration: [],
+    calculation: [],
+    endpointTotal: [],
+  };
+  for (let index = 0; index < PROFILE_RUNS; index += 1) {
+    const queryStart = performance.now();
+    const friendshipRecords = await Friendship.find(friendshipFilter)
+      .select("user1 user2")
+      .lean();
+    const friendIds = friendshipRecords.map((friendship) =>
+      (friendship.user1.toString() === me
+        ? friendship.user2
+        : friendship.user1).toString(),
+    );
+    const [profiles, expenses, settlements] = await Promise.all([
+      User.find({ _id: { $in: friendIds } })
+        .select("_id name username avatar")
+        .lean(),
+      Expense.find(expenseFilter)
+        .select("_id paidBy splits.user splits.amountPaise splits.status")
+        .lean(),
+      Settlement.find(settlementFilter)
+        .select("from to status amountPaise expenses allocations.expense allocations.amountPaise")
+        .lean(),
+    ]);
+    phases.queryAndTransfer.push(performance.now() - queryStart);
+    phases.hydration.push(0);
+
+    const calculationStart = performance.now();
+    const profileById = new Map(
+      profiles.map((profile) => [profile._id.toString(), profile]),
+    );
+    const friendships = friendshipRecords.map((friendship) => {
+      const resolveMember = (memberId) =>
+        memberId.toString() === me
+          ? { _id: owner._id }
+          : profileById.get(memberId.toString());
+      return {
+        user1: resolveMember(friendship.user1),
+        user2: resolveMember(friendship.user2),
+      };
+    });
+    calculateNetBalances(me, friendships, expenses, settlements);
+    phases.calculation.push(performance.now() - calculationStart);
+  }
+
+  const dashboard = await import("../modules/dashboard/dashboard.service.js");
+  for (let index = 0; index < PROFILE_RUNS; index += 1) {
+    const start = performance.now();
+    await dashboard.fetchFriendBalances({ userId: owner._id });
+    phases.endpointTotal.push(performance.now() - start);
+  }
+
+  return Object.fromEntries(
+    Object.entries(phases).map(([name, timings]) => [
+      name,
+      summarizeTimings(timings),
+    ]),
+  );
 };
 
 const main = async () => {
@@ -400,7 +472,7 @@ const main = async () => {
 
   try {
     const datasets = {};
-    const explainOnly = process.argv.includes("--explain-only");
+    const explainOnly = args.includes("--explain-only");
     for (const dataset of DATASETS) {
       await clearDatabase();
       const seedStart = performance.now();
@@ -415,6 +487,7 @@ const main = async () => {
         };
         break;
       }
+      if (profileFriendBalances && dataset.name !== "large") continue;
       const benchmarkStart = performance.now();
       const reads = await measureReads({ owner, friends, group });
       datasets[dataset.name] = {
@@ -424,6 +497,11 @@ const main = async () => {
         warmupRunsPerOperation: WARMUP_RUNS,
         benchmarkMs: Number((performance.now() - benchmarkStart).toFixed(2)),
         reads,
+        ...(profileFriendBalances
+          ? {
+              friendBalanceProfile: await profileFriendBalanceStages({ owner }),
+            }
+          : {}),
       };
     }
 
@@ -434,9 +512,6 @@ const main = async () => {
         binaryVersion: REPLICASET_BINARY_VERSION,
         startupMs: mongoStartupMs,
       },
-      cache: {
-        connected: false,
-      },
       datasets,
     }, null, 2));
   } finally {
@@ -445,6 +520,6 @@ const main = async () => {
 };
 
 main().catch((error) => {
-  console.error("Cache decision benchmark failed:", error);
+  console.error("Dashboard read benchmark failed:", error);
   process.exitCode = 1;
 });
