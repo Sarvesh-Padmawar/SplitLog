@@ -21,6 +21,17 @@ const settlementSchema = new mongoose.Schema(
         message: "Settlement amount must be a safe integer number of paise.",
       },
     },
+    clientRequestId: {
+      type: String,
+    },
+    method: {
+      type: String,
+      enum: ["manual", "upi"],
+    },
+    reference: {
+      type: String,
+      maxlength: 100,
+    },
     currency: {
       type: String,
       enum: ["INR"],
@@ -68,5 +79,12 @@ const settlementSchema = new mongoose.Schema(
 settlementSchema.index({ from: 1, to: 1, status: 1 });
 settlementSchema.index({ to: 1, from: 1, status: 1 });
 settlementSchema.index({ createdAt: -1 });
+settlementSchema.index(
+  { from: 1, clientRequestId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { clientRequestId: { $type: "string" } },
+  },
+);
 
 export default mongoose.model("Settlement", settlementSchema);

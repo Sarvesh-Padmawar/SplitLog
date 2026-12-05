@@ -6,29 +6,81 @@ import User from "../../models/User.model.js";
 import { calculateFriendBalance, allocateSettlementsFIFO } from "../../utils/balanceUtils.js";
 import { ApiError } from "../../utils/ApiError.js";
 import mongoose from "mongoose";
-import { formatRupees } from "../../utils/money.js";
+import { add, formatRupees } from "../../utils/money.js";
 import { subtract } from "../../utils/money.js";
 import { rupeesToPaise } from "../expenses/expenseMoney.js";
 import { incrementGroupBalanceVersion } from "../../utils/groupBalanceVersion.js";
 import { emitNotificationCreated } from "../notifications/notification.delivery.js";
 import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
+
+function assertSameSettlementRequest(
+  settlement,
+  { friendId, requestedAmountPaise, method, reference },
+) {
+  const samePayload =
+    settlement.to.toString() === friendId.toString()
+    && settlement.amountPaise === requestedAmountPaise
+    && settlement.method === method
+    && settlement.reference === reference;
+
+  if (!samePayload) {
+    throw new ApiError(409, "Client request ID was already used with a different payload");
+  }
+}
+
 /**
  * Initiates a new settlement request.
  * Performs deep ledger math check to block overpayments.
  */
 
-export const initiateSettlement = async ({ from, friendId, amount }) => {
-  const requestedAmountPaise = rupeesToPaise(amount);
+export const initiateSettlement = async ({
+  from,
+  friendId,
+  amount,
+  clientRequestId,
+  method,
+  reference,
+}) => {
+  const amountText = String(amount);
+  if (!/^\d+(?:\.\d{1,2})?$/.test(amountText)) {
+    throw new ApiError(400, "Invalid settlement data");
+  }
+  const requestedAmountPaise = rupeesToPaise(amountText);
 
-  if (!friendId || requestedAmountPaise <= 0) {
+  if (
+    !friendId
+    || !Number.isSafeInteger(requestedAmountPaise)
+    || requestedAmountPaise <= 0
+  ) {
     throw new ApiError(400, "Invalid settlement data");
   }
 
   const session = await mongoose.startSession();
   let settlement;
+  let replayed = false;
+  let duplicateKeyError;
 
   try {
     await session.withTransaction(async () => {
+      if (clientRequestId) {
+        const existing = await Settlement.findOne({
+          from,
+          clientRequestId,
+        }).session(session);
+
+        if (existing) {
+          assertSameSettlementRequest(existing, {
+            friendId,
+            requestedAmountPaise,
+            method,
+            reference,
+          });
+          settlement = existing;
+          replayed = true;
+          return;
+        }
+      }
+
       // 1. Verify friendship.
       const isFriend = await Friendship.findOne({
         $or: [
@@ -41,21 +93,7 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
         throw new ApiError(403, "You are not friends with this user");
       }
 
-      // 2. Check for an existing pending settlement in this direction.
-      const existingPending = await Settlement.findOne({
-        from,
-        to: friendId,
-        status: "pending",
-      }).session(session);
-
-      if (existingPending) {
-        throw new ApiError(
-          400,
-          "You already have a pending settlement with this friend"
-        );
-      }
-
-      // 3. Fetch all shared expenses: normal and group expenses.
+      // 2. Fetch all shared expenses: normal and group expenses.
       const expenses = await Expense.find(activeExpenseFilter({
         $or: [
           { paidBy: friendId, "splits.user": from },
@@ -63,15 +101,24 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
         ],
       })).session(session);
 
-      const acceptedSettlements = await Settlement.find({
-        status: "accepted",
+      const pairSettlements = await Settlement.find({
+        status: { $in: ["accepted", "pending"] },
         $or: [
           { from, to: friendId },
           { from: friendId, to: from },
         ],
       }).session(session);
+      const acceptedSettlements = pairSettlements.filter(
+        (item) => item.status === "accepted",
+      );
+      const pendingSettlements = pairSettlements.filter(
+        (item) =>
+          item.status === "pending"
+          && item.from.toString() === from.toString()
+          && item.to.toString() === friendId.toString(),
+      );
 
-      // 4. Calculate the outstanding balance.
+      // 3. Calculate the unreserved outstanding balance.
       const { youOwe, theyOwe } = calculateFriendBalance(
         from.toString(),
         friendId.toString(),
@@ -80,8 +127,16 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
       );
 
       const outstandingBalancePaise = rupeesToPaise(String(youOwe));
+      const reservedBalancePaise = pendingSettlements.reduce(
+        (sum, item) => add(sum, item.amountPaise),
+        0,
+      );
+      const availableBalancePaise = subtract(
+        outstandingBalancePaise,
+        reservedBalancePaise,
+      );
 
-      if (outstandingBalancePaise <= 0) {
+      if (availableBalancePaise <= 0) {
         if (theyOwe > 0) {
           throw new ApiError(
             400,
@@ -92,23 +147,28 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
         throw new ApiError(400, "No outstanding balance to settle");
       }
 
-      // Full settlement only. No partial settlement requests.
-      if (requestedAmountPaise !== outstandingBalancePaise) {
+      if (requestedAmountPaise > availableBalancePaise) {
         throw new ApiError(
           400,
-          `Full settlement required. Outstanding amount is ₹${formatRupees(outstandingBalancePaise)}`
+          `Requested amount exceeds the available balance of ₹${formatRupees(availableBalancePaise)}`,
         );
       }
 
-      // 5. Calculate existing FIFO allocations.
+      // 4. Reserve pending FIFO allocations as well as accepted allocations.
       const allocationMap = allocateSettlementsFIFO(
         from.toString(),
         friendId.toString(),
         expenses,
-        acceptedSettlements
+        [
+          ...acceptedSettlements,
+          ...pendingSettlements.map((item) => ({
+            ...item.toObject(),
+            status: "accepted",
+          })),
+        ],
       );
 
-      // 6. Build new allocations for the debt from -> friendId.
+      // 5. Build allocations for the requested amount from -> friendId.
       // The friend must have paid these expenses, and "from" must
       // have an accepted split in each expense.
       const eligibleExpenses = expenses
@@ -126,7 +186,7 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
         });
 
       const allocations = [];
-      let remainingToAllocatePaise = outstandingBalancePaise;
+      let remainingToAllocatePaise = requestedAmountPaise;
 
       for (const expense of eligibleExpenses) {
         if (remainingToAllocatePaise <= 0) break;
@@ -207,11 +267,14 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
           {
             from,
             to: friendId,
-            amountPaise: outstandingBalancePaise,
+            amountPaise: requestedAmountPaise,
             currency: "INR",
             status: "pending",
             expenses: settlementExpenseIds,
             allocations,
+            clientRequestId,
+            method,
+            reference,
           },
         ],
         { session }
@@ -219,11 +282,32 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
 
       settlement = createdSettlement;
     });
+  } catch (error) {
+    if (clientRequestId && error?.code === 11000) {
+      duplicateKeyError = error;
+    } else {
+      throw error;
+    }
   } finally {
     await session.endSession();
   }
 
-  // 9. Notify only after the transaction commits.
+  if (duplicateKeyError) {
+    const existing = await Settlement.findOne({ from, clientRequestId });
+    if (!existing) throw duplicateKeyError;
+    assertSameSettlementRequest(existing, {
+      friendId,
+      requestedAmountPaise,
+      method,
+      reference,
+    });
+    settlement = existing;
+    replayed = true;
+  }
+
+  if (replayed) return settlement;
+
+  // 6. Notify only after the transaction commits.
   try {
     const sender = await User.findById(from).select("name");
     const senderName = sender?.name || "Someone";
@@ -246,7 +330,6 @@ export const initiateSettlement = async ({ from, friendId, amount }) => {
   return settlement;
 };
 
-
 /**
  * Approves a pending settlement request (updates status to accepted).
  */
@@ -264,7 +347,7 @@ export const approveSettlement = async ({ userId, settlementId }) => {
 
   try {
     await session.withTransaction(async () => {
-      // 1. Atomically accept only a pending settlement addressed to this user.
+      // The conditional update claims this pending settlement transactionally.
       acceptedSettlement = await Settlement.findOneAndUpdate(
         {
           _id: settlementId,
@@ -278,10 +361,11 @@ export const approveSettlement = async ({ userId, settlementId }) => {
           new: true,
           runValidators: true,
           session,
-        }
+        },
       );
+      const pendingSettlement = acceptedSettlement;
 
-      if (!acceptedSettlement) {
+      if (!pendingSettlement) {
         const settlement = await Settlement.findById(settlementId).session(
           session
         );
@@ -298,6 +382,86 @@ export const approveSettlement = async ({ userId, settlementId }) => {
           400,
           `Settlement already ${settlement.status}`
         );
+      }
+
+      const allocations = pendingSettlement.allocations || [];
+      if (allocations.length > 0) {
+        const pairExpenses = await Expense.find(activeExpenseFilter({
+          $or: [
+            { paidBy: pendingSettlement.to, "splits.user": pendingSettlement.from },
+            { paidBy: pendingSettlement.from, "splits.user": pendingSettlement.to },
+          ],
+        })).session(session);
+        const pairSettlements = await Settlement.find({
+          status: { $in: ["accepted", "pending"] },
+          $or: [
+            { from: pendingSettlement.from, to: pendingSettlement.to },
+            { from: pendingSettlement.to, to: pendingSettlement.from },
+          ],
+          _id: { $ne: pendingSettlement._id },
+        }).session(session);
+        const acceptedSettlements = pairSettlements.filter(
+          (item) => item.status === "accepted",
+        );
+        const otherPendingSettlements = pairSettlements.filter(
+          (item) =>
+            item.status === "pending"
+            && item.from.toString() === pendingSettlement.from.toString()
+            && item.to.toString() === pendingSettlement.to.toString(),
+        );
+        const allocationMap = allocateSettlementsFIFO(
+          pendingSettlement.from.toString(),
+          pendingSettlement.to.toString(),
+          pairExpenses,
+          [
+            ...acceptedSettlements,
+            ...otherPendingSettlements.map((item) => ({
+              ...item.toObject(),
+              status: "accepted",
+            })),
+          ],
+        );
+        const expensesById = new Map(
+          pairExpenses.map((expense) => [expense._id.toString(), expense]),
+        );
+        const requestedByExpense = new Map();
+
+        allocations.forEach((allocation) => {
+          const expenseId = allocation.expense.toString();
+          requestedByExpense.set(
+            expenseId,
+            add(
+              requestedByExpense.get(expenseId) || 0,
+              allocation.amountPaise,
+            ),
+          );
+        });
+
+        for (const [expenseId, amountPaise] of requestedByExpense) {
+          const expense = expensesById.get(expenseId);
+          const payerId = expense?.paidBy.toString();
+          const debtorSplit = expense?.splits.find(
+            (split) =>
+              split.user.toString() === pendingSettlement.from.toString(),
+          );
+          const availableAllocationPaise =
+            allocationMap[expenseId]?.remainingAmountPaise;
+
+          if (
+            !expense
+            || payerId !== pendingSettlement.to.toString()
+            || debtorSplit?.status !== "accepted"
+            || !Number.isSafeInteger(amountPaise)
+            || amountPaise <= 0
+            || !Number.isSafeInteger(availableAllocationPaise)
+            || amountPaise > availableAllocationPaise
+          ) {
+            throw new ApiError(
+              409,
+              "Settlement allocation is no longer available",
+            );
+          }
+        }
       }
 
       // 2. Collect every affected group.
