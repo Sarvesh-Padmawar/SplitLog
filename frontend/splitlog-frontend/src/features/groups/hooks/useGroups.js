@@ -20,6 +20,7 @@ export function useGroups() {
 
   const [groupBalances, setGroupBalances] = useState([]);
   const [groupSettlements, setGroupSettlements] = useState([]);
+  const [fewestPayments, setFewestPayments] = useState(null);
   const [totalGroupExpenses, setTotalGroupExpenses] = useState(0);
   const [loadingBalances, setLoadingBalances] = useState(false);
   const [balancesError, setBalancesError] = useState(null);
@@ -224,6 +225,7 @@ export function useGroups() {
       setTotalGroupExpenses(data.totalExpenses || 0);
       setGroupBalances(data.memberBalances || []);
       setGroupSettlements(data.settlements || []);
+      setFewestPayments(data.fewestPayments || null);
       return data;
     } catch (err) {
       const errorMsg = err.response?.data?.message || "Failed to calculate group balances. Please try again.";
@@ -253,6 +255,7 @@ export function useGroups() {
 
     groupBalances,
     groupSettlements,
+    fewestPayments,
     totalGroupExpenses,
     loadingBalances,
     balancesError,
