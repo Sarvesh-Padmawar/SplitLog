@@ -1,6 +1,8 @@
 import bcrypt from "bcrypt";
 import dotenv from "dotenv";
 import mongoose from "mongoose";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import Expense from "../models/Expense.model.js";
 import ExpenseRevision from "../models/ExpenseRevision.model.js";
 import FriendRequest from "../models/FriendRequest.model.js";
@@ -24,7 +26,6 @@ import {
   addMember,
   createGroup,
   createGroupExpense,
-  leaveGroup,
   removeMember,
 } from "../modules/group/group.service.js";
 import { paiseToRupees } from "../modules/expenses/expenseMoney.js";
@@ -102,6 +103,26 @@ const createAndAcceptGroupExpense = async ({
   return expense;
 };
 
+const createDirectGroupDebt = async ({
+  paidBy,
+  debtor,
+  group,
+  amountPaise,
+  description,
+}) =>
+  createAndAcceptGroupExpense({
+    paidBy,
+    totalPaise: amountPaise,
+    participants: [paidBy, debtor],
+    group,
+    description,
+    strategy: "exact",
+    inputs: {
+      [paidBy._id.toString()]: 0,
+      [debtor._id.toString()]: amountPaise,
+    },
+  });
+
 const createAndAcceptPersonalExpense = async ({
   paidBy,
   totalPaise,
@@ -135,7 +156,7 @@ const createAndAcceptPersonalExpense = async ({
   return expense;
 };
 
-const seed = async () => {
+export const seed = async () => {
   const password = await bcrypt.hash(DEMO_PASSWORD, 10);
   const [alice, bob, cara, dev, leftDemo] = await User.create([
     {
@@ -193,7 +214,6 @@ const seed = async () => {
   for (const member of [bob, cara, dev, leftDemo]) {
     await addMember(alice._id, group._id, member.username);
   }
-  await leaveGroup(leftDemo._id, group._id);
 
   await createAndAcceptGroupExpense({
     paidBy: alice,
@@ -202,6 +222,55 @@ const seed = async () => {
     group,
     description: "Dinner (100 / 3)",
   });
+
+  await createDirectGroupDebt({
+    paidBy: alice,
+    debtor: bob,
+    group,
+    amountPaise: 10000,
+    description: "Settle-up graph: Alice paid for Bob",
+  });
+  await createDirectGroupDebt({
+    paidBy: bob,
+    debtor: cara,
+    group,
+    amountPaise: 7000,
+    description: "Settle-up graph: Bob paid for Cara",
+  });
+  await createDirectGroupDebt({
+    paidBy: cara,
+    debtor: dev,
+    group,
+    amountPaise: 5000,
+    description: "Settle-up graph: Cara paid for Dev",
+  });
+  await createDirectGroupDebt({
+    paidBy: dev,
+    debtor: alice,
+    group,
+    amountPaise: 3000,
+    description: "Settle-up graph: Dev paid for Alice",
+  });
+  await createDirectGroupDebt({
+    paidBy: leftDemo,
+    debtor: dev,
+    group,
+    amountPaise: 2000,
+    description: "Settle-up graph: Former member paid for Dev",
+  });
+  await createDirectGroupDebt({
+    paidBy: alice,
+    debtor: leftDemo,
+    group,
+    amountPaise: 1500,
+    description: "Settle-up graph: Alice paid for Former member",
+  });
+  await removeMember(
+    alice._id,
+    group._id,
+    leftDemo._id,
+    "Seeded former member with an outstanding balance",
+  );
 
   const personalRide = await createAndAcceptPersonalExpense({
     paidBy: alice,
@@ -359,7 +428,12 @@ const run = async () => {
   }
 };
 
-run().catch((error) => {
-  console.error("Reset-and-seed failed:", error.message);
-  process.exitCode = 1;
-});
+if (
+  process.argv[1]
+  && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  run().catch((error) => {
+    console.error("Reset-and-seed failed:", error.message);
+    process.exitCode = 1;
+  });
+}

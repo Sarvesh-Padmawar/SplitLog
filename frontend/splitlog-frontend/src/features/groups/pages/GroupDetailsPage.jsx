@@ -8,6 +8,7 @@ import { showToast } from "../../../components/toastStore";
 import MemberList from "../components/MemberList";
 import AddMemberModal from "../components/AddMemberModal";
 import CreateGroupExpenseModal from "../components/CreateGroupExpenseModal";
+import FewestPaymentsGraph from "../components/FewestPaymentsGraph";
 import { SkeletonRow } from "../../../components/Skeleton";
 
 const CATEGORIES = [
@@ -42,6 +43,7 @@ export default function GroupDetailsPage() {
     createGroupExpense,
     groupBalances,
     groupSettlements,
+    fewestPayments,
     totalGroupExpenses,
     loadingBalances,
     balancesError,
@@ -54,6 +56,7 @@ export default function GroupDetailsPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("expenses"); // "expenses" or "balances"
+  const [settlementView, setSettlementView] = useState("settleUp");
 
   // Fetch group details and expenses on mount and when groupId changes
   useEffect(() => {
@@ -512,70 +515,126 @@ export default function GroupDetailsPage() {
 
                 {/* Optimized Settlements Recommendations */}
                 <div className="glass rounded-2xl border border-white/[0.06] overflow-hidden flex flex-col animate-fadeIn">
-                  <div className="px-5 py-4 border-b border-white/[0.06] bg-surface-200/50">
+                  <div className="px-5 py-4 border-b border-white/[0.06] bg-surface-200/50 space-y-3">
                     <h3 className="text-xs font-semibold text-gray-200 uppercase tracking-wider font-brand">
-                      Recommended Settlements
+                      Group Settle Up
                     </h3>
+                    <div className="flex gap-2" aria-label="Settlement views">
+                      <button
+                        type="button"
+                        aria-pressed={settlementView === "settleUp"}
+                        onClick={() => setSettlementView("settleUp")}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          settlementView === "settleUp"
+                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
+                            : "bg-white/[0.03] text-gray-400 border border-white/[0.06] hover:text-gray-200"
+                        }`}
+                      >
+                        Settle up
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={settlementView === "fewestPayments"}
+                        onClick={() => setSettlementView("fewestPayments")}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          settlementView === "fewestPayments"
+                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
+                            : "bg-white/[0.03] text-gray-400 border border-white/[0.06] hover:text-gray-200"
+                        }`}
+                      >
+                        Fewest payments
+                      </button>
+                    </div>
                   </div>
 
                   <div className="divide-y divide-white/[0.04] p-4 space-y-3 flex-1 overflow-y-auto max-h-[350px] dark-scrollbar">
                     {loadingBalances ? (
-                      <div className="space-y-4 py-2">
-                        <SkeletonRow />
-                        <SkeletonRow />
-                      </div>
+                      settlementView === "settleUp" ? (
+                        <div className="space-y-4 py-2">
+                          <SkeletonRow />
+                          <SkeletonRow />
+                        </div>
+                      ) : (
+                        <p className="py-8 text-center text-xs text-gray-500" role="status">
+                          Loading payment comparison…
+                        </p>
+                      )
                     ) : balancesError ? (
-                      <div className="text-xs text-red-400 flex items-center gap-1.5 py-2">
+                      <div className="text-xs text-red-400 flex items-center gap-1.5 py-2" role="alert">
                         <AlertTriangle size={14} className="shrink-0" />
                         <span>{balancesError}</span>
                       </div>
-                    ) : groupSettlements.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center text-center py-12 space-y-3 animate-fadeIn">
-                        <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shadow-glow">
-                          <CheckCircle2 size={22} />
-                        </div>
-                        <div className="space-y-1">
-                          <p className="text-sm font-bold text-gray-300">All Settled Up!</p>
-                          <p className="text-xs text-gray-500 max-w-[180px] mx-auto leading-relaxed">
-                            No optimized transactions needed inside this group.
-                          </p>
-                        </div>
-                      </div>
-                    ) : (
-                      groupSettlements.map((settlement, idx) => {
-                        const isDebtor = settlement.from._id.toString() === currentUserId.toString();
-                        return (
-                          <div
-                            key={idx}
-                            className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.04] space-y-2 hover:border-emerald-500/10 hover:shadow-glow transition-all duration-200 animate-fadeIn"
-                          >
-                            <div className="flex items-center justify-between text-xs text-gray-400">
-                              <span className="font-semibold text-gray-300 truncate max-w-[100px]">{settlement.from.name}</span>
-                              <span className="flex items-center gap-1 font-bold text-emerald-500 uppercase tracking-wider text-[9px] bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/15 shrink-0">
-                                owes <ArrowRight size={10} />
-                              </span>
-                              <span className="font-semibold text-gray-300 truncate max-w-[100px]">{settlement.to.name}</span>
-                            </div>
-                            
-                            <div className="flex justify-between items-center pt-1.5 border-t border-white/[0.02]">
-                              <span className="text-[10px] text-gray-500 uppercase font-semibold">Amount to Pay</span>
-                              <span className="text-sm font-bold text-emerald-400 font-sans">
-                                ₹{settlement.amount.toFixed(2)}
-                              </span>
-                            </div>
-
-                            {isDebtor && (
-                              <button
-                                onClick={() => handleSettleUpGroup(settlement.to._id, settlement.amount, settlement.to.name)}
-                                disabled={actionLoading}
-                                className="w-full mt-2 flex items-center justify-center gap-1.5 h-8 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/15 text-emerald-400 text-xs font-semibold transition-all duration-200 disabled:opacity-50"
-                              >
-                                Settle Up
-                              </button>
-                            )}
+                    ) : settlementView === "settleUp" ? (
+                      groupSettlements.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center text-center py-12 space-y-3 animate-fadeIn">
+                          <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shadow-glow">
+                            <CheckCircle2 size={22} />
                           </div>
-                        );
-                      })
+                          <div className="space-y-1">
+                            <p className="text-sm font-bold text-gray-300">All Settled Up!</p>
+                            <p className="text-xs text-gray-500 max-w-[180px] mx-auto leading-relaxed">
+                              No optimized transactions needed inside this group.
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        groupSettlements.map((settlement, idx) => {
+                          const isDebtor = settlement.from._id.toString() === currentUserId.toString();
+                          return (
+                            <div
+                              key={idx}
+                              className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.04] space-y-2 hover:border-emerald-500/10 hover:shadow-glow transition-all duration-200 animate-fadeIn"
+                            >
+                              <div className="flex items-center justify-between text-xs text-gray-400">
+                                <span className="font-semibold text-gray-300 truncate max-w-[100px]">{settlement.from.name}</span>
+                                <span className="flex items-center gap-1 font-bold text-emerald-500 uppercase tracking-wider text-[9px] bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/15 shrink-0">
+                                  owes <ArrowRight size={10} />
+                                </span>
+                                <span className="font-semibold text-gray-300 truncate max-w-[100px]">{settlement.to.name}</span>
+                              </div>
+
+                              <div className="flex justify-between items-center pt-1.5 border-t border-white/[0.02]">
+                                <span className="text-[10px] text-gray-500 uppercase font-semibold">Amount to Pay</span>
+                                <span className="text-sm font-bold text-emerald-400 font-sans">
+                                  ₹{settlement.amount.toFixed(2)}
+                                </span>
+                              </div>
+
+                              {isDebtor && (
+                                <button
+                                  onClick={() => handleSettleUpGroup(settlement.to._id, settlement.amount, settlement.to.name)}
+                                  disabled={actionLoading}
+                                  className="w-full mt-2 flex items-center justify-center gap-1.5 h-8 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/15 text-emerald-400 text-xs font-semibold transition-all duration-200 disabled:opacity-50"
+                                >
+                                  Settle Up
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })
+                      )
+                    ) : (
+                      fewestPayments?.transfers?.length ? (
+                        <>
+                          <div className="space-y-1 rounded-xl border border-emerald-500/10 bg-emerald-500/[0.04] p-3">
+                            <p className="text-sm font-bold text-gray-200">
+                              {fewestPayments.transferCount} payments instead of {fewestPayments.standardTransferCount}
+                            </p>
+                            <p className="text-xs text-gray-500">
+                              These transfers are a read-only comparison and can be paid outside the app; the app cannot execute them.
+                            </p>
+                          </div>
+                          <FewestPaymentsGraph
+                            members={groupBalances}
+                            transfers={fewestPayments.transfers}
+                          />
+                        </>
+                      ) : (
+                        <div className="flex flex-col items-center justify-center text-center py-12 space-y-2">
+                          <CheckCircle2 size={22} className="text-emerald-400" />
+                          <p className="text-sm font-bold text-gray-300">Everyone is settled</p>
+                        </div>
+                      )
                     )}
                   </div>
                 </div>
