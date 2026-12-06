@@ -110,6 +110,29 @@ describe("integer-paise group balance properties", () => {
           );
 
           expect(balances.reduce((sum, balance) => sum + balance, 0)).toBe(0);
+          expect(result.fewestPayments.algorithm).toBe("exact");
+          expect(result.fewestPayments.transferCount).toBeLessThanOrEqual(
+            result.fewestPayments.standardTransferCount,
+          );
+          expect(result.fewestPayments.executable).toBe(false);
+          const remainingBalances = new Map(
+            result.memberBalances.map(({ user }, index) => [
+              user._id,
+              balances[index],
+            ]),
+          );
+          for (const transfer of result.fewestPayments.transfers) {
+            const amountPaise = rupeesToPaise(String(transfer.amount));
+            remainingBalances.set(
+              transfer.from,
+              remainingBalances.get(transfer.from) + amountPaise,
+            );
+            remainingBalances.set(
+              transfer.to,
+              remainingBalances.get(transfer.to) - amountPaise,
+            );
+          }
+          expect([...remainingBalances.values()]).toEqual([0, 0, 0]);
           expect(rupeesToPaise(String(result.totalExpenses))).toBe(
             generatedExpenses.reduce(
               (sum, item) =>
@@ -178,4 +201,40 @@ describe("integer-paise group balance properties", () => {
       { seed: 20260525, numRuns: 1000 },
     );
   }, 30000);
+
+  it("falls back to greedy when exact optimization exceeds its member limit", async () => {
+    const memberIds = Array.from({ length: 21 }, (_, index) =>
+      String(index + 1).padStart(24, "0"),
+    );
+    group.members = memberIds.map((_id, index) => ({
+      user: {
+        _id: memberIds[index],
+        name: `Member ${index}`,
+        email: `member${index}@example.test`,
+      },
+      status: "active",
+    }));
+    expenses = [{
+      _id: "111111111111111111111111",
+      paidBy: memberIds[0],
+      totalPaise: 2000,
+      splits: memberIds.map((id, index) => ({
+        user: id,
+        amountPaise: index === 0 ? 0 : 100,
+        status: "accepted",
+      })),
+    }];
+    settlements = [];
+    installGroupData();
+
+    const result = await calculateGroupBalances(memberIds[0], groupId);
+
+    expect(result.fewestPayments.algorithm).toBe("greedy");
+    expect(result.fewestPayments.transferCount).toBeLessThanOrEqual(
+      result.fewestPayments.standardTransferCount,
+    );
+    expect(result.fewestPayments.transfers).toHaveLength(20);
+    expect(result.fewestPayments.transfers[0]).toHaveProperty("amount");
+    expect(result.fewestPayments.transfers[0]).not.toHaveProperty("amountPaise");
+  });
 });

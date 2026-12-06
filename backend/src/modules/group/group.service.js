@@ -24,6 +24,10 @@ import {
   incrementExpenseRevision,
 } from "../../utils/expenseRevisions.js";
 import {
+  exactMinTransfers,
+  greedyTransfers,
+} from "../../utils/settlementOptimizer.js";
+import {
   activeMemberIds,
   allMemberIds,
   isActiveMember,
@@ -662,11 +666,28 @@ export const calculateGroupBalances = async (
   // 5. Calculate total expenses and net balances
   let totalExpensesPaise = 0;
   const balances = {};
+  const pairBalancesPaise = new Map();
 
   // Initialize all group members with zero balance
   for (const member of group.members) {
     balances[member.user._id.toString()] = 0;
   }
+
+  const updatePairBalance = (debtorId, creditorId, amountPaise) => {
+    if (
+      debtorId === creditorId
+      || balances[debtorId] === undefined
+      || balances[creditorId] === undefined
+    ) {
+      return;
+    }
+
+    const key = `${debtorId}:${creditorId}`;
+    pairBalancesPaise.set(
+      key,
+      sum([pairBalancesPaise.get(key) || 0, amountPaise]),
+    );
+  };
 
   for (const expense of expenses) {
     const payerId = expense.paidBy.toString();
@@ -682,6 +703,7 @@ export const calculateGroupBalances = async (
 
       // Count only approved portions in total expenses
       totalExpensesPaise = sum([totalExpensesPaise, splitAmountPaise]);
+      updatePairBalance(participantId, payerId, splitAmountPaise);
 
       // Credit the payer for this approved share
       if (balances[payerId] !== undefined) {
@@ -761,30 +783,14 @@ export const calculateGroupBalances = async (
     // from = debtor, to = creditor.
     balances[fromId] = sum([balances[fromId], applicableAmountPaise]);
     balances[toId] = sum([balances[toId], -applicableAmountPaise]);
+    updatePairBalance(fromId, toId, -applicableAmountPaise);
   }
 
-  // 6. Split users into creditors and debtors
-  const creditors = [];
-  const debtors = [];
-
+  // 6. Shape member balances
   const memberBalances = group.members.map((entry) => {
     const member = entry.user;
     const memberIdStr = member._id.toString();
     const balancePaise = balances[memberIdStr] || 0;
-
-    if (balancePaise > 0) {
-      creditors.push({
-        userId: member._id,
-        name: member.name,
-        amountPaise: balancePaise,
-      });
-    } else if (balancePaise < 0) {
-      debtors.push({
-        userId: member._id,
-        name: member.name,
-        amountPaise: -balancePaise,
-      });
-    }
 
     return {
       user: {
@@ -797,53 +803,73 @@ export const calculateGroupBalances = async (
     };
   });
 
-  // 7. Greedy two-pointer settlement algorithm
-  // Sort descending by amount so that we resolve large debts first
-  debtors.sort((a, b) => b.amountPaise - a.amountPaise);
-  creditors.sort((a, b) => b.amountPaise - a.amountPaise);
-
-  let i = 0; // index for debtors
-  let j = 0; // index for creditors
+  // 7. Recommend the net direct debt for each member pair.
   const settlements = [];
+  const groupMembersById = new Map(
+    group.members.map((entry) => [
+      entry.user._id.toString(),
+      entry.user,
+    ]),
+  );
+  const processedPairs = new Set();
 
-  while (i < debtors.length && j < creditors.length) {
-    const debtor = debtors[i];
-    const creditor = creditors[j];
+  for (const [key, amountPaise] of pairBalancesPaise) {
+    const [debtorId, creditorId] = key.split(":");
+    const reverseKey = `${creditorId}:${debtorId}`;
+    if (processedPairs.has(key) || processedPairs.has(reverseKey)) continue;
+    processedPairs.add(key);
+    processedPairs.add(reverseKey);
 
-    const settleAmountPaise = Math.min(
-      debtor.amountPaise,
-      creditor.amountPaise,
-    );
+    const netAmountPaise = sum([
+      amountPaise,
+      -(pairBalancesPaise.get(reverseKey) || 0),
+    ]);
+    if (netAmountPaise === 0) continue;
 
-    if (settleAmountPaise > 0) {
-      settlements.push({
-        from: {
-          _id: debtor.userId,
-          name: debtor.name,
-        },
-        to: {
-          _id: creditor.userId,
-          name: creditor.name,
-        },
-        amount: paiseToRupees(settleAmountPaise),
-      });
-    }
+    const fromId = netAmountPaise > 0 ? debtorId : creditorId;
+    const toId = netAmountPaise > 0 ? creditorId : debtorId;
+    const fromMember = groupMembersById.get(fromId);
+    const toMember = groupMembersById.get(toId);
+    const transferAmountPaise = Math.abs(netAmountPaise);
 
-    debtor.amountPaise -= settleAmountPaise;
-    creditor.amountPaise -= settleAmountPaise;
-
-    if (debtor.amountPaise === 0) {
-      i++;
-    }
-    if (creditor.amountPaise === 0) {
-      j++;
-    }
+    settlements.push({
+      from: { _id: fromMember._id, name: fromMember.name },
+      to: { _id: toMember._id, name: toMember.name },
+      amount: paiseToRupees(transferAmountPaise),
+    });
   }
+
+  settlements.sort((left, right) => right.amount - left.amount);
+
+  const optimizerBalances = memberBalances
+    .map(({ user }) => ({
+      id: user._id.toString(),
+      balancePaise: balances[user._id.toString()],
+    }))
+    .filter(({ balancePaise }) => balancePaise !== 0);
+  const exactTransfers = exactMinTransfers(optimizerBalances);
+  const optimizedTransfers =
+    exactTransfers ?? greedyTransfers(optimizerBalances);
+  const standardTransferCount = settlements.length;
+
+  const fewestPayments = {
+    algorithm: exactTransfers === null ? "greedy" : "exact",
+    transferCount: optimizedTransfers.length,
+    standardTransferCount,
+    saved: standardTransferCount - optimizedTransfers.length,
+    transfers: optimizedTransfers.map(({ from, to, amountPaise }) => ({
+      from,
+      to,
+      amount: paiseToRupees(amountPaise),
+    })),
+    executable: false,
+  };
 
   const result = {
     totalExpenses: paiseToRupees(totalExpensesPaise),
     memberBalances,
     settlements,
+    fewestPayments,
   };
 
   return result;
@@ -986,11 +1012,10 @@ export const settleUpGroup = async (
     String(recommendation.amount),
   );
 
-  // Group settlements must be full settlements.
-  if (requestedAmountPaise !== recommendationAmountPaise) {
+  if (requestedAmountPaise > recommendationAmountPaise) {
     throw new ApiError(
       400,
-      `Full group settlement required. Outstanding amount is ₹${formatRupees(recommendationAmountPaise)}`,
+      `Requested amount exceeds the pair's net group debt of ₹${formatRupees(recommendationAmountPaise)}`,
     );
   }
 
@@ -1043,16 +1068,22 @@ export const settleUpGroup = async (
       );
 
       const allocationAwareSettlements = acceptedSettlements.filter(
-        (settlement) =>
-          Array.isArray(settlement.allocations) &&
-          settlement.allocations.length > 0 &&
-          settlement.allocations.some((allocation) => {
-            const expenseId = allocation.expense?._id
-              ? allocation.expense._id.toString()
-              : allocation.expense?.toString();
+        (settlement) => {
+          if (
+            Array.isArray(settlement.allocations)
+            && settlement.allocations.length > 0
+          ) {
+            return settlement.allocations.some((allocation) => {
+              const expenseId = allocation.expense?._id
+                ? allocation.expense._id.toString()
+                : allocation.expense?.toString();
 
-            return eligibleExpenseIds.has(expenseId);
-          }),
+              return eligibleExpenseIds.has(expenseId);
+            });
+          }
+
+          return settlement.group?.toString() === groupId.toString();
+        },
       );
 
       // 7. Calculate existing allocations for this pair and group.
@@ -1071,8 +1102,11 @@ export const settleUpGroup = async (
 
       const allocations = [];
       let eligibleOutstandingPaise = 0;
+      let remainingToAllocatePaise = requestedAmountPaise;
 
       for (const expense of sortedExpenses) {
+        if (remainingToAllocatePaise <= 0) break;
+
         const split = expense.splits.find(
           (item) =>
             item.user.toString() === fromUserId.toString() &&
@@ -1093,25 +1127,33 @@ export const settleUpGroup = async (
             remainingAmountPaise,
           ]);
 
+          const allocatedAmountPaise = Math.min(
+            remainingAmountPaise,
+            remainingToAllocatePaise,
+          );
           allocations.push({
             expense: expense._id,
-            amountPaise: remainingAmountPaise,
+            amountPaise: allocatedAmountPaise,
           });
+          remainingToAllocatePaise = sum([
+            remainingToAllocatePaise,
+            -allocatedAmountPaise,
+          ]);
         }
       }
 
-      // 8. Verify that the group recommendation matches actual pair debt.
-      if (eligibleOutstandingPaise !== recommendationAmountPaise) {
+      // 8. Ensure FIFO can allocate the requested net transfer.
+      if (eligibleOutstandingPaise < requestedAmountPaise) {
         throw new ApiError(
           400,
-          `This group recommendation cannot be mapped exactly to eligible expenses between these members. Eligible direct debt: ₹${formatRupees(eligibleOutstandingPaise)}. No settlement was created.`,
+          `Requested amount exceeds eligible direct debt of ₹${formatRupees(eligibleOutstandingPaise)}.`,
         );
       }
 
-      if (eligibleOutstandingPaise !== requestedAmountPaise) {
+      if (remainingToAllocatePaise > 0) {
         throw new ApiError(
           400,
-          "The requested amount does not match the eligible outstanding expenses",
+          "Unable to allocate the requested group settlement amount",
         );
       }
 
@@ -1148,7 +1190,7 @@ export const settleUpGroup = async (
       settlement = new Settlement({
         from: fromUserId,
         to: toUserId,
-        amountPaise: eligibleOutstandingPaise,
+        amountPaise: requestedAmountPaise,
         currency: "INR",
         status: "pending",
         group: groupId,
