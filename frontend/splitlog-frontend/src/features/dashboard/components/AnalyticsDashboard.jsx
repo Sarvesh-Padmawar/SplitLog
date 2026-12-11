@@ -20,7 +20,7 @@ import {
 import { Link, useSearchParams } from "react-router-dom";
 import { useSocket } from "../../../services/socket/useSocket";
 import { groupApi } from "../../groups/services/groupApi";
-import { fetchAnalytics } from "../services/dashboardService";
+import { fetchAnalytics, fetchAnalyticsCsv } from "../services/dashboardService";
 import { formatRupees } from "../utils/formatRupees";
 
 const TIME_ZONE = "Asia/Kolkata";
@@ -238,6 +238,7 @@ export default function AnalyticsDashboard() {
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [tableViews, setTableViews] = useState({});
+  const [exporting, setExporting] = useState(false);
   const socketTimer = useRef(null);
   const filterKey = searchParams.toString();
 
@@ -347,6 +348,36 @@ export default function AnalyticsDashboard() {
     updateFilters({ period: "custom", [field]: event.target.value });
   };
 
+  const onExportCsv = async () => {
+    setExporting(true);
+    setError("");
+    try {
+      const params = {
+        from: filters.from,
+        to: filters.to,
+        tz: TIME_ZONE,
+        ...(filters.groupId ? { groupId: filters.groupId } : {}),
+        ...(filters.category ? { category: filters.category } : {}),
+      };
+      const blob = await fetchAnalyticsCsv(params);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "splitlog-analytics.csv";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (requestError) {
+      setError(
+        requestError.response?.data?.message
+        || "CSV export could not be downloaded. Please try again.",
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const loadingSkeleton = (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
       {Array.from({ length: 5 }, (_, index) => <SkeletonCard key={index} />)}
@@ -363,7 +394,17 @@ export default function AnalyticsDashboard() {
             </h2>
             <p className="mt-1 text-xs text-slate-500">All amounts shown in Indian rupees</p>
           </div>
-          <CalendarDays className="h-5 w-5 text-emerald-400" aria-hidden="true" />
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onExportCsv}
+              disabled={exporting}
+              className="rounded-lg border border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
+            >
+              {exporting ? "Exporting..." : "Export CSV"}
+            </button>
+            <CalendarDays className="h-5 w-5 text-emerald-400" aria-hidden="true" />
+          </div>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <FilterSelect label="Period" value={filters.period} onChange={onPeriodChange}>
@@ -473,6 +514,35 @@ export default function AnalyticsDashboard() {
               />
             )}
           </div>
+
+          {data.budget && (
+            <section
+              className="rounded-2xl border border-white/[0.06] bg-slate-900/50 p-4 sm:p-5"
+              aria-label="Monthly budget"
+            >
+              <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="font-semibold text-slate-100">Monthly budget</h3>
+                <p className="text-sm text-slate-300">
+                  {formatRupees(data.budget.spent)} of {formatRupees(data.budget.amount)}
+                </p>
+              </div>
+              <progress
+                className="h-3 w-full accent-emerald-500"
+                max="100"
+                value={Math.min(data.budget.percentUsed, 100)}
+                aria-label={`Budget ${data.budget.percentUsed}% used`}
+              />
+              <p className="mt-2 text-xs text-slate-400">
+                {data.budget.status === "over"
+                  ? "Budget exceeded"
+                  : data.budget.status === "on-pace-to-exceed"
+                    ? "On pace to exceed budget"
+                    : data.budget.status === "warning"
+                      ? "At least 80% of budget used"
+                      : `${formatRupees(data.budget.remaining)} remaining`}
+              </p>
+            </section>
+          )}
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <AnalyticsChart
