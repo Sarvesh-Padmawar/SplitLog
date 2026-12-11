@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
-import { Wallet, Users, LogOut, LayoutDashboard, X, Folder, Settings } from "lucide-react";
+import { Wallet, Users, LogOut, LayoutDashboard, X, Folder, Settings, BarChart3 } from "lucide-react";
 import { useAuth } from "../../modules/auth/hooks/useAuth";
 
 export default function MobileSidebar({ isOpen, onClose }) {
@@ -60,6 +60,7 @@ export default function MobileSidebar({ isOpen, onClose }) {
         {/* Navigation Area */}
         <nav className="flex-1 px-4 py-4 space-y-1.5 overflow-y-auto">
           <MobileSidebarNavItem to="/" icon={<LayoutDashboard />} label="Dashboard" end />
+          <MobileSidebarNavItem to="/analytics" icon={<BarChart3 />} label="Analytics" />
           <MobileSidebarNavItem to="/friends" icon={<Users />} label="Friends" />
           <MobileSidebarNavItem to="/groups" icon={<Folder />} label="Groups" />
           <MobileSidebarNavItem to="/settings" icon={<Settings />} label="Settings" />

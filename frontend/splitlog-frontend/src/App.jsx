@@ -14,6 +14,7 @@ import ExpenseDetailPage from "./pages/ExpenseDetail/ExpenseDetailPage";
 import GroupsPage from "./features/groups/pages/GroupsPage";
 import GroupDetailsPage from "./features/groups/pages/GroupDetailsPage";
 import SettingsPage from "./pages/Settings/SettingsPage";
+import AnalyticsPage from "./pages/Analytics/AnalyticsPage";
 import ToastContainer from "./components/Toast";
 import { ProtectedRoute } from "./modules/auth/routes/ProtectedRoute";
 import { PublicRoute } from "./modules/auth/routes/PublicRoute";
@@ -54,6 +55,7 @@ function AppRoutes() {
         {/* Protected Dashboard/Friends layout wrapper */}
         <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/friends" element={<FriendDashboard />} />
           <Route path="/friends/:friendId" element={<FriendPage />} />
           <Route path="/groups" element={<GroupsPage />} />
