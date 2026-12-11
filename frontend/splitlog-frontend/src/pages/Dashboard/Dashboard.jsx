@@ -6,6 +6,7 @@ import AddExpenseModal from "../../features/expenses/components/AddExpenseModal"
 import { useAuth } from "../../modules/auth/hooks/useAuth";
 import { Plus } from "lucide-react";
 import ErrorBoundary from "../../components/ErrorBoundary";
+import AnalyticsDashboard from "../../features/dashboard/components/AnalyticsDashboard";
 
 function Dashboard() {
   const { user } = useAuth();
@@ -42,6 +43,10 @@ function Dashboard() {
         {/* Row 1 — Summary Cards */}
         <ErrorBoundary title="Financial Overview">
           <SummaryCards />
+        </ErrorBoundary>
+
+        <ErrorBoundary title="Spending Analytics">
+          <AnalyticsDashboard />
         </ErrorBoundary>
 
         {/* Row 2 — Chart + Transactions */}
