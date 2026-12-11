@@ -289,6 +289,7 @@ export const analyticsReference = ({
       count: currentSettlements.length,
     },
     projection: null,
+    budget: null,
     insights: insights.slice(0, 5),
   };
 };

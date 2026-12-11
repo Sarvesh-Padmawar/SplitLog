@@ -27,6 +27,10 @@ import {
 
 import { generateToken, getAuthCookieOptions } from "./auth.utils.js";
 import jwt from "jsonwebtoken";
+import { formatRupees } from "../../utils/money.js";
+
+const serializedMonthlyBudget = (user) =>
+  user.monthlyBudgetPaise == null ? null : Number(formatRupees(user.monthlyBudgetPaise));
 
 // ── REGISTER ───────────────────────────────────────────────────────────────
 export const registerUser = async (req, res) => {
@@ -73,6 +77,7 @@ export const loginUser = async (req, res) => {
         provider: user.provider || "local",
         isProfileComplete: user.isProfileComplete !== false,
         avatar: user.avatar,
+        monthlyBudget: serializedMonthlyBudget(user),
       },
     });
   } catch (error) {
@@ -111,6 +116,7 @@ export const googleLogin = async (req, res) => {
         provider: user.provider || (user.googleId ? "google" : "local"),
         isProfileComplete: user.isProfileComplete !== false,
         avatar: user.avatar,
+        monthlyBudget: serializedMonthlyBudget(user),
       },
     });
   } catch (error) {
@@ -148,6 +154,7 @@ export const getMe = async (req, res) => {
       provider: user.provider || "local",
       isProfileComplete: user.isProfileComplete !== false,
       avatar: user.avatar,
+      monthlyBudget: serializedMonthlyBudget(user),
     });
   } catch (error) {
     const status = error.status || 500;
@@ -179,6 +186,7 @@ export const completeProfile = async (req, res) => {
         provider: user.provider || "local",
         isProfileComplete: user.isProfileComplete !== false,
         avatar: user.avatar,
+        monthlyBudget: serializedMonthlyBudget(user),
       },
     });
   } catch (error) {

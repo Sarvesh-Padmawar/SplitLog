@@ -1,6 +1,7 @@
 import User from "../../models/User.model.js";
 import { ApiError } from "../../utils/ApiError.js";
 import cloudinary from "../../config/cloudinary.js";
+import { parseRupees, formatRupees } from "../../utils/money.js";
 
 /**
  * Updates the user's profile display name.
@@ -8,13 +9,18 @@ import cloudinary from "../../config/cloudinary.js";
  * @param {object} profileData - The update parameters.
  * @returns {object} The updated user object without sensitive fields.
  */
-export const updateProfile = async (userId, { name }) => {
+export const updateProfile = async (userId, { name, monthlyBudget }) => {
   const user = await User.findById(userId);
   if (!user) {
     throw new ApiError(404, "User not found");
   }
 
   user.name = name;
+  if (monthlyBudget !== undefined) {
+    user.monthlyBudgetPaise = monthlyBudget === null ? null : parseRupees(
+      typeof monthlyBudget === "number" ? monthlyBudget.toString() : monthlyBudget,
+    );
+  }
   await user.save();
 
   return {
@@ -27,6 +33,9 @@ export const updateProfile = async (userId, { name }) => {
     isVerified: user.isVerified,
     provider: user.provider,
     avatar: user.avatar,
+    monthlyBudget: user.monthlyBudgetPaise == null
+      ? null
+      : Number(formatRupees(user.monthlyBudgetPaise)),
   };
 };
 
@@ -132,5 +141,8 @@ export const updateAvatar = async (userId, fileBuffer) => {
     isVerified: user.isVerified,
     provider: user.provider,
     avatar: user.avatar,
+    monthlyBudget: user.monthlyBudgetPaise == null
+      ? null
+      : Number(formatRupees(user.monthlyBudgetPaise)),
   };
 };

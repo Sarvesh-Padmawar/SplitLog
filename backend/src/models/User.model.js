@@ -41,6 +41,14 @@ const userSchema = new mongoose.Schema(
       enum: ["local", "google"],
       default: "local",
     },
+    monthlyBudgetPaise: {
+      type: Number,
+      default: null,
+      validate: {
+        validator: (value) => value === null || (Number.isSafeInteger(value) && value > 0),
+        message: "Monthly budget must be a positive safe integer number of paise or null.",
+      },
+    },
     // ── Email Verification ──────────────────────────────────────────────────
     // Flag set to true only after the user clicks the verification link.
     isVerified: {

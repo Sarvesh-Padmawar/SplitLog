@@ -3,12 +3,19 @@ import Expense from "../../models/Expense.model.js";
 import Friendship from "../../models/Friendship.model.js";
 import Group from "../../models/Group.model.js";
 import Settlement from "../../models/Settlement.model.js";
+import User from "../../models/User.model.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { activeExpenseFilter } from "../../utils/expenseRevisions.js";
 import { memberEntry } from "../../utils/groupMembers.js";
 import { add } from "../../utils/money.js";
 import { signedPaiseToRupees } from "../../utils/balanceUtils.js";
 import { paiseToRupees } from "../expenses/expenseMoney.js";
+import {
+  MAX_ANALYTICS_EXPORT_ROWS,
+  paiseToCsvMoney,
+  serializeAnalyticsCsv,
+} from "./analytics.csv.js";
+import { calculateAnalyticsBudget } from "./analytics.budget.js";
 import {
   analyticsTimeZoneDateKey,
   shiftAnalyticsDateKey,
@@ -252,6 +259,7 @@ const buildAnalytics = ({
   previousPeriod,
   granularity,
   now,
+  monthlyBudgetPaise,
 }) => {
   const currentExpenses = expenses.filter((expense) => {
     return expense.analyticsLocalDate >= range.from && expense.analyticsLocalDate <= range.to;
@@ -422,21 +430,28 @@ const buildAnalytics = ({
   };
 
   let projection = null;
+  let projectedSpendPaise = null;
   const currentMonthFrom = firstOfMonth(analyticsTimeZoneDateKey(now, range.tz));
   const currentMonthTo = lastOfMonth(currentMonthFrom);
   if (range.from === currentMonthFrom && range.to === currentMonthTo) {
     const currentDay = Number(analyticsTimeZoneDateKey(now, range.tz).slice(-2));
     const daysInMonth = Number(currentMonthTo.slice(-2));
     const daysElapsed = Math.min(currentDay, daysInMonth);
+    projectedSpendPaise = Math.round((spentPaise / daysElapsed) * daysInMonth);
     projection = {
       daysElapsed,
       daysInMonth,
-      projectedSpend: paiseToRupees(
-        Math.round((spentPaise / daysElapsed) * daysInMonth),
-      ),
+      projectedSpend: paiseToRupees(projectedSpendPaise),
       basis: "average daily spend so far",
     };
   }
+  const budget = projection
+    ? calculateAnalyticsBudget({
+        monthlyBudgetPaise,
+        spentPaise,
+        projectedSpendPaise,
+      })
+    : null;
 
   const totals = {
     spent: paiseToRupees(spentPaise),
@@ -466,6 +481,7 @@ const buildAnalytics = ({
     topExpenses,
     settlements: settlementsTotal,
     projection,
+    budget,
     insights: insightsFor({ byCategory, dayOfWeek, largestExpense, change, projection }),
   };
 };
@@ -514,6 +530,7 @@ export const fetchAnalytics = async ({ userId, query, now = new Date() }) => {
     from: localDateTimeToUtc(previousFrom, query.tz),
     until: localDateTimeToUtc(query.from, query.tz),
   };
+  const userDocument = await User.findById(user).select("monthlyBudgetPaise").lean();
   const granularity = resolveGranularity(query.granularity, days);
   const fromDate = previousPeriod.from;
   const untilDate = period.until;
@@ -566,5 +583,54 @@ export const fetchAnalytics = async ({ userId, query, now = new Date() }) => {
     previousPeriod,
     granularity,
     now,
+    monthlyBudgetPaise: userDocument?.monthlyBudgetPaise ?? null,
   });
+};
+
+export const fetchAnalyticsCsv = async ({ userId, query }) => {
+  const user = userId.toString();
+  const authorizedGroup = await authorizeFilters({
+    userId: user,
+    groupId: query.groupId,
+    friendId: query.friendId,
+  });
+  const period = {
+    from: localDateTimeToUtc(query.from, query.tz),
+    until: localDateTimeToUtc(shiftAnalyticsDateKey(query.to, 1), query.tz),
+  };
+  const pipeline = buildAnalyticsExpensePipeline({
+    userId: user,
+    dateFrom: period.from,
+    dateTo: period.until,
+    timeZone: query.tz,
+    granularity: "day",
+    groupId: query.groupId,
+    friendId: query.friendId,
+    category: query.category,
+  });
+  pipeline.push({ $limit: MAX_ANALYTICS_EXPORT_ROWS + 1 });
+  const expenses = await Expense.aggregate(pipeline);
+  if (expenses.length > MAX_ANALYTICS_EXPORT_ROWS) {
+    throw new ApiError(413, "CSV export is limited to 10,000 rows.");
+  }
+
+  const groupIds = [...new Set(expenses.map((expense) => getId(expense.group)).filter(Boolean))];
+  const groups = groupIds.length
+    ? await Group.find({ _id: { $in: groupIds } }).select("_id name").lean()
+    : [];
+  const groupNames = new Map(groups.map((group) => [group._id.toString(), group.name]));
+  if (authorizedGroup) groupNames.set(authorizedGroup._id.toString(), authorizedGroup.name);
+  const rows = expenses
+    .filter((expense) =>
+      expense.analyticsLocalDate >= query.from && expense.analyticsLocalDate <= query.to)
+    .map((expense) => ({
+      date: expense.analyticsLocalDate,
+      description: expense.description || "Expense",
+      category: expense.category || "other",
+      group: expense.group ? groupNames.get(getId(expense.group)) ?? "Group" : "Personal",
+      myShare: paiseToCsvMoney(ownAcceptedSharePaise(expense, user)),
+      paidByMe: getId(expense.paidBy) === user ? "yes" : "no",
+      totalAmount: paiseToCsvMoney(expense.totalPaise),
+    }));
+  return serializeAnalyticsCsv(rows);
 };

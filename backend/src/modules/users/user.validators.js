@@ -1,4 +1,5 @@
 import Joi from "joi";
+import { parseRupees } from "../../utils/money.js";
 
 /**
  * Validates inputs for updating profile info.
@@ -9,6 +10,27 @@ export const validateUpdateProfileInput = (data) => {
       "string.empty": "Name cannot be empty.",
       "any.required": "Name is required.",
     }),
+    monthlyBudget: Joi.any()
+      .custom((value, helpers) => {
+        if (value === null) return value;
+        const decimal = typeof value === "number" && Number.isFinite(value)
+          ? value.toString()
+          : value;
+        if (typeof decimal !== "string" || !/^\d+(?:\.\d{1,2})?$/.test(decimal)) {
+          return helpers.error("any.invalid");
+        }
+        try {
+          if (parseRupees(decimal) <= 0) return helpers.error("any.invalid");
+        } catch (error) {
+          if (error instanceof TypeError || error instanceof RangeError) {
+            return helpers.error("any.invalid");
+          }
+          throw error;
+        }
+        return value;
+      })
+      .optional()
+      .messages({ "any.invalid": "Monthly budget must be greater than zero with at most two decimal places." }),
   });
 
   const { error, value } = schema.validate(data);
