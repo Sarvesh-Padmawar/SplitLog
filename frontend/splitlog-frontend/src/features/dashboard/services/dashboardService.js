@@ -11,3 +11,12 @@ export const fetchFriendBalances = () =>
 
 export const fetchChartData = () =>
   api.get("/dashboard/chart-data").then((r) => r.data);
+
+export const fetchAnalytics = (params, { signal } = {}) =>
+  api.get("/dashboard/analytics", { params, signal }).then((r) => r.data);
+
+export const fetchAnalyticsCsv = (params) =>
+  api.get("/dashboard/analytics/export.csv", {
+    params,
+    responseType: "blob",
+  }).then((r) => r.data);

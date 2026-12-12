@@ -8,6 +8,14 @@ import Settlement from "../models/Settlement.model.js";
 import User from "../models/User.model.js";
 import { activeExpenseFilter } from "../utils/expenseRevisions.js";
 import { calculateNetBalances } from "../utils/balanceUtils.js";
+import {
+  buildAnalyticsExpensePipeline,
+  fetchAnalytics,
+} from "../modules/dashboard/analytics.service.js";
+import {
+  parseAnalyticsQuery,
+  shiftAnalyticsDateKey,
+} from "../modules/dashboard/analytics.validators.js";
 
 const REPLICASET_BINARY_VERSION = process.env.MONGOMS_VERSION || "7.0.14";
 const READ_RUNS = 30;
@@ -93,6 +101,25 @@ const explainReadQueries = async ({ owner, friend }) => {
       { splits: { $elemMatch: { user: me } } },
     ],
   });
+  const analyticsTo = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  const analyticsFrom = shiftAnalyticsDateKey(analyticsTo, -364);
+  const analyticsQuery = parseAnalyticsQuery({
+    from: analyticsFrom,
+    to: analyticsTo,
+    tz: "Asia/Kolkata",
+  });
+  const analyticsPipeline = buildAnalyticsExpensePipeline({
+    userId: me,
+    dateFrom: new Date(`${shiftAnalyticsDateKey(analyticsFrom, -364)}T00:00:00.000Z`),
+    dateTo: new Date(`${shiftAnalyticsDateKey(analyticsTo, 1)}T00:00:00.000Z`),
+  });
+  const analyticsExplanation = await Expense.aggregate(analyticsPipeline)
+    .explain("executionStats");
   return {
     personalExpenses: await explainQuery(Expense.find(personalExpenseFilter)),
     acceptedSettlements: await explainQuery(Settlement.find({
@@ -108,6 +135,16 @@ const explainReadQueries = async ({ owner, friend }) => {
         { paidBy: friendId, "splits.user": me },
       ],
     }))),
+    analytics12Months: {
+      range: { from: analyticsQuery.from, to: analyticsQuery.to },
+      winningPlanStages: [...collectPlanStages(
+        analyticsExplanation.queryPlanner?.winningPlan,
+      )],
+      nReturned: analyticsExplanation.executionStats?.nReturned,
+      totalDocsExamined: analyticsExplanation.executionStats?.totalDocsExamined,
+      totalKeysExamined: analyticsExplanation.executionStats?.totalKeysExamined,
+      executionTimeMillis: analyticsExplanation.executionStats?.executionTimeMillis,
+    },
   };
 };
 
@@ -342,11 +379,27 @@ const runController = (handler, req) => new Promise((resolve, reject) => {
 
 const measureReads = async ({ owner, friends, group }) => {
   const dashboard = await import("../modules/dashboard/dashboard.service.js");
+  const nowInKolkata = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  const defaultAnalyticsQuery = parseAnalyticsQuery({});
+  const twelveMonthAnalyticsQuery = parseAnalyticsQuery({
+    from: shiftAnalyticsDateKey(nowInKolkata, -364),
+    to: nowInKolkata,
+    tz: "Asia/Kolkata",
+  });
   const { getLedger, getLedgerWithFriend } = await import("../controllers/ledger.controller.js");
   const operations = {
     fetchDashboardSummary: () => dashboard.fetchDashboardSummary({ userId: owner._id }),
     fetchFriendBalances: () => dashboard.fetchFriendBalances({ userId: owner._id }),
     fetchRecentTransactions: () => dashboard.fetchRecentTransactions({ userId: owner._id }),
+    fetchDashboardAnalyticsDefault: () =>
+      fetchAnalytics({ userId: owner._id, query: defaultAnalyticsQuery }),
+    fetchDashboardAnalytics12Months: () =>
+      fetchAnalytics({ userId: owner._id, query: twelveMonthAnalyticsQuery }),
     getLedger: () => runController(getLedger, { user: owner._id }),
     getLedgerWithFriend: () => runController(getLedgerWithFriend, {
       user: owner._id,

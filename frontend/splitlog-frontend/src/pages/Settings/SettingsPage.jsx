@@ -15,6 +15,9 @@ export default function SettingsPage() {
   
   // Profile state
   const [name, setName] = useState(user?.name || "");
+  const [monthlyBudget, setMonthlyBudget] = useState(
+    user?.monthlyBudget == null ? "" : String(user.monthlyBudget),
+  );
   const [profileLoading, setProfileLoading] = useState(false);
   const [activeTab, setActiveTab] = useState("profile"); // "profile" | "password"
 
@@ -76,8 +79,14 @@ export default function SettingsPage() {
 
     setProfileLoading(true);
     try {
-      const data = await userApi.updateProfile({ name });
+      const data = await userApi.updateProfile({
+        name,
+        monthlyBudget: monthlyBudget.trim() || null,
+      });
       setAuthUser(data.user);
+      setMonthlyBudget(
+        data.user.monthlyBudget == null ? "" : String(data.user.monthlyBudget),
+      );
       showToast("Profile updated successfully!", "success");
     } catch (err) {
       showToast(err.response?.data?.message || "Failed to update profile.", "error");
@@ -251,6 +260,25 @@ export default function SettingsPage() {
                     placeholder="Enter your name"
                     required
                   />
+                </div>
+
+                <div className="space-y-2">
+                  <label htmlFor="monthly-budget" className="block text-xs font-semibold text-gray-400">
+                    Monthly budget (₹)
+                  </label>
+                  <input
+                    id="monthly-budget"
+                    type="text"
+                    inputMode="decimal"
+                    value={monthlyBudget}
+                    onChange={(event) => setMonthlyBudget(event.target.value)}
+                    className="w-full h-11 px-4 rounded-xl bg-surface-200 border border-white/[0.06] focus:border-emerald-500/40 text-gray-100 text-sm placeholder-gray-600 focus:outline-none transition-all duration-200"
+                    placeholder="Leave blank to clear"
+                    aria-describedby="monthly-budget-help"
+                  />
+                  <p id="monthly-budget-help" className="text-[11px] text-gray-500">
+                    Enter a positive amount with up to two decimal places. Leave blank to remove the budget.
+                  </p>
                 </div>
 
                 {/* Username (Immutable) */}

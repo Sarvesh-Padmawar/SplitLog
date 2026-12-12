@@ -77,6 +77,7 @@ const createAndAcceptGroupExpense = async ({
   participants,
   group,
   description,
+  category = "other",
   strategy = "equal",
   inputs,
 }) => {
@@ -90,6 +91,7 @@ const createAndAcceptGroupExpense = async ({
     totalAmount: paiseToRupees(totalPaise),
     splits,
     description,
+    category,
   });
   for (const split of expense.splits) {
     if (split.user.toString() !== paidBy._id.toString()) {
@@ -128,6 +130,8 @@ const createAndAcceptPersonalExpense = async ({
   totalPaise,
   participants,
   description,
+  category = "other",
+  date,
   strategy = "equal",
   inputs,
 }) => {
@@ -142,7 +146,8 @@ const createAndAcceptPersonalExpense = async ({
     totalAmount: paiseToRupees(totalPaise),
     splits,
     description,
-    category: "other",
+    category,
+    date,
   });
   for (const split of expense.splits) {
     if (split.user.toString() !== paidBy._id.toString()) {
@@ -272,7 +277,7 @@ export const seed = async () => {
     "Seeded former member with an outstanding balance",
   );
 
-  const personalRide = await createAndAcceptPersonalExpense({
+  await createAndAcceptPersonalExpense({
     paidBy: alice,
     totalPaise: 5000,
     participants: [alice, bob],
@@ -282,15 +287,6 @@ export const seed = async () => {
       [alice._id.toString()]: 2500,
       [bob._id.toString()]: 2500,
     },
-  });
-  await Settlement.create({
-    from: bob._id,
-    to: alice._id,
-    amountPaise: 2500,
-    currency: "INR",
-    status: "accepted",
-    expenses: [personalRide._id],
-    allocations: [{ expense: personalRide._id, amountPaise: 2500 }],
   });
 
   const partialExpense = await createAndAcceptPersonalExpense({
@@ -315,12 +311,33 @@ export const seed = async () => {
     settlementId: partialSettlement._id,
   });
 
+  const analyticsCategories = ["food", "travel", "rent", "shopping", "other"];
+  const analyticsStart = Date.now();
+  for (let index = 0; index < 32; index += 1) {
+    const daysAgo = Math.round((index * 89) / 31);
+    await createAndAcceptPersonalExpense({
+      paidBy: alice,
+      totalPaise: 1750 + ((index * 137) % 6400),
+      participants: [alice, bob],
+      description: [
+        "Market groceries",
+        "City bus pass",
+        "Monthly utilities",
+        "Home supplies",
+        "Coffee and snacks",
+      ][index % 5],
+      category: analyticsCategories[index % analyticsCategories.length],
+      date: new Date(analyticsStart - daysAgo * 24 * 60 * 60 * 1000),
+    });
+  }
+
   await createAndAcceptGroupExpense({
     paidBy: cara,
     totalPaise: 3000,
     participants: members,
     group,
     description: "Lunch",
+    category: "food",
   });
 
   await createAndAcceptGroupExpense({
