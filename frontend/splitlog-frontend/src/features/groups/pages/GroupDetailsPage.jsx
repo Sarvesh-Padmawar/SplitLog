@@ -7,7 +7,7 @@ import { useSocket } from "../../../services/socket/useSocket";
 import { showToast } from "../../../components/toastStore";
 import MemberList from "../components/MemberList";
 import AddMemberModal from "../components/AddMemberModal";
-import CreateGroupExpenseModal from "../components/CreateGroupExpenseModal";
+import AddExpenseModal from "../../expenses/components/AddExpenseModal";
 import FewestPaymentsGraph from "../components/FewestPaymentsGraph";
 import { SkeletonRow } from "../../../components/Skeleton";
 
@@ -172,7 +172,9 @@ export default function GroupDetailsPage() {
   const currentUserId = user?.id || user?._id;
   const isCurrentUserCreator = currentUserId === creatorId;
   const isCurrentUserActive = members.some(
-    (member) => String(member._id) === String(currentUserId),
+    (member) =>
+      String(member._id) === String(currentUserId) &&
+      (!member.status || member.status === "active"),
   );
   const formerBalances = groupBalances.filter(
     (member) => member.status === "left" || member.status === "removed",
@@ -721,14 +723,15 @@ export default function GroupDetailsPage() {
         loading={actionLoading}
       />
 
-      {/* Create Group Expense Modal */}
+      {/* Add Expense Modal */}
       {isCurrentUserActive && (
-        <CreateGroupExpenseModal
+        <AddExpenseModal
           open={isExpenseModalOpen}
           onClose={() => setIsExpenseModalOpen(false)}
           onSubmit={handleCreateExpense}
-          members={members}
-          loading={actionLoading}
+          initialType="group"
+          initialGroupId={groupId}
+          lockType
         />
       )}
     </div>

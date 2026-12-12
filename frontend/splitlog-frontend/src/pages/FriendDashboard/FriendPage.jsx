@@ -1,8 +1,10 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams } from "react-router-dom";
+import { Plus } from "lucide-react";
 import api from "../../shared/services/axios";
 import FriendSummaryPanel from "../../features/friends/components/FriendSummaryPanel";
 import FriendActivityPanel from "../../features/friends/components/FriendActivityPanel";
+import AddExpenseModal from "../../features/expenses/components/AddExpenseModal";
 import { useSocket } from "../../services/socket/useSocket";
 
 export default function FriendPage() {
@@ -10,6 +12,7 @@ export default function FriendPage() {
   const { friendId } = useParams();
   const [ledger, setLedger] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [showAddExpense, setShowAddExpense] = useState(false);
 
   const fetchLedger = useCallback(async () => {
     try {
@@ -66,6 +69,16 @@ export default function FriendPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-6 lg:px-16 py-6 animate-fadeIn">
+      <div className="mb-5 flex justify-end">
+        <button
+          type="button"
+          onClick={() => setShowAddExpense(true)}
+          className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-sm font-medium text-white transition hover:from-emerald-400 hover:to-teal-400"
+        >
+          <Plus className="h-4 w-4" />
+          Add Expense
+        </button>
+      </div>
       <div className="grid grid-cols-12 gap-6">
         {/* LEFT */}
         <FriendSummaryPanel {...ledger} onSettle={fetchLedger} />
@@ -77,6 +90,13 @@ export default function FriendPage() {
           friend={friend}
         />
       </div>
+      <AddExpenseModal
+        open={showAddExpense}
+        onClose={() => setShowAddExpense(false)}
+        initialType="friends"
+        initialFriendIds={[friend._id || friend.id]}
+        onSuccess={fetchLedger}
+      />
     </div>
   );
 }
