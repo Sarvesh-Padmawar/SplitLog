@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   CalendarDays,
   Divide,
@@ -600,9 +601,9 @@ export default function AddExpenseModal({
   const groupName = activeGroupOptions.find((group) => getId(group) === effectiveGroupId)?.name ||
     groups.find((group) => getId(group) === effectiveGroupId)?.name;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4"
       onClick={closeModal}
     >
       <div className="absolute inset-0 bg-black/60" />
@@ -964,6 +965,7 @@ export default function AddExpenseModal({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
